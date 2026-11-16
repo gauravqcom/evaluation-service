@@ -1,0 +1,472 @@
+"""Phase-3 executor: provision → generate → verify → static grade → device → roll up.
+
+Reuses the proven units (python-app-builder skill, verify-python-app.sh, deploy_mode_p.py).
+Writes step/gate/case/run rows live so the UI reflects progress. One isolated workdir per case.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from .db import SessionLocal
+from . import config, models, skills
+
+REPO = config.REPO
+SKILLS_REPO = config.SKILLS_REPO
+CACHE = REPO / "cache" / "skills"
+UPLOADS = REPO / "uploads"                                   # uploaded skill folders, keyed by content hash
+RUNS = REPO / "runs"
+DEPLOY_REF = SKILLS_REPO / "skills" / "prod" / "qimsdk-deploy" / "references"
+DEPLOY_CWD = config.DEPLOY_CWD                               # holds configs/.env (device creds)
+SEM = asyncio.Semaphore(config.MAX_CONCURRENCY)              # caps concurrent cases (generation/grading)
+
+PLUMBING = {"queue", "capsfilter", "identity", "tee"}
+
+# One lock per physical device, keyed by device label. Generation and static grading stay
+# fully parallel (SEM above) — only the device stage itself is serialized, and only against
+# other cases targeting the SAME device. A second device later is a second dict key, not a rewrite.
+_DEVICE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _device_lock(label: str) -> asyncio.Lock:
+    return _DEVICE_LOCKS.setdefault(label, asyncio.Lock())
+
+
+# ---------- small DB helpers (short transactions) ----------
+def _set_case(case_id, **kw):
+    s = SessionLocal()
+    c = s.get(models.Case, case_id)
+    for k, v in kw.items():
+        setattr(c, k, v)
+    s.commit(); s.close()
+
+
+def _add_step(case_id, name, ordn, status, lines, dur_ms=None):
+    s = SessionLocal()
+    s.add(models.Step(case_id=case_id, name=name, ord=ordn, status=status,
+                       duration_ms=dur_ms, log_json=lines))
+    s.commit(); s.close()
+
+
+# --- live-streaming step helpers: create a 'running' step, append lines as they arrive ---
+def _start_step(case_id, name, ordn) -> int:
+    s = SessionLocal()
+    st = models.Step(case_id=case_id, name=name, ord=ordn, status="running", log_json=[])
+    s.add(st); s.commit(); sid = st.id; s.close()
+    return sid
+
+
+def _append_step(step_id, newlines) -> None:
+    if not newlines:
+        return
+    s = SessionLocal()
+    st = s.get(models.Step, step_id)
+    st.log_json = list(st.log_json) + newlines   # reassign so SQLAlchemy sees the change
+    s.commit(); s.close()
+
+
+def _finish_step(step_id, status) -> None:
+    s = SessionLocal()
+    st = s.get(models.Step, step_id)
+    st.status = status
+    s.commit(); s.close()
+
+
+def _add_gate(case_id, gate, status, evidence):
+    s = SessionLocal()
+    s.add(models.GateResult(case_id=case_id, gate=gate, status=status, evidence_json=evidence))
+    s.commit(); s.close()
+
+
+def reconcile_interrupted() -> int:
+    """Any run/case/step left 'running' or 'pending' is orphaned — the executor's asyncio tasks
+    do not survive a process restart. Mark them failed so the UI stops polling ghosts. Called at
+    startup (catches hard kills) and shutdown (graceful stops). Returns # of runs reconciled."""
+    s = SessionLocal()
+    for st in s.query(models.Step).filter(models.Step.status == "running").all():
+        st.status = "fail"
+        st.log_json = list(st.log_json) + [["r", "interrupted — server restarted"]]
+    for c in s.query(models.Case).filter(models.Case.status.in_(["pending", "running"])).all():
+        c.status = "fail"
+        c.verdict = "fail"
+    runs = s.query(models.Run).filter(models.Run.status == "running").all()
+    for r in runs:
+        r.status = "done"
+        r.finished_at = r.finished_at or datetime.utcnow()
+    n = len(runs)
+    s.commit(); s.close()
+    return n
+
+
+# ---------- stages ----------
+def provision(profile: skills.SkillProfile, source_kind: str, source_ref: str) -> tuple[list[list[str]], Path]:
+    """Resolve this case's skill source to an immutable skill_dir. Two kinds today, same
+    contract either way (log lines + an absolute path containing SKILL.md + references/):
+      - "git":    source_ref is a resolved commit sha — extract from the pinned skills repo.
+      - "upload": source_ref is a content-hash upload_id — already extracted at upload time.
+    Nothing downstream (generate/verify/static_grade) knows or cares which kind it got.
+    """
+    if source_kind == "upload":
+        return _provision_upload(source_ref)
+    return _provision_git(profile, source_ref)
+
+
+def _provision_upload(upload_id: str) -> tuple[list[list[str]], Path]:
+    skill_dir = UPLOADS / upload_id
+    if not (skill_dir / "SKILL.md").is_file():
+        raise RuntimeError(f"uploaded skill not found or missing SKILL.md: {upload_id}")
+    return [["m", f"using uploaded skill @ {upload_id}"],
+            ["g", "ready (uploaded, references intact)"]], skill_dir
+
+
+def _provision_git(profile: skills.SkillProfile, sha: str) -> tuple[list[list[str]], Path]:
+    """Extract the pinned skill into a short per-commit cache; return (log, skill_dir).
+
+    Short path (sha[:8], no skills/prod/ nesting) keeps the long pipeline-cache filenames
+    under Windows' 260-char limit. The agent reads the skill from this shared cache by
+    absolute path — no deep per-case copy. Everything the run needs (SKILL.md, references/,
+    and the verify script) comes from this pinned extraction, never the live working tree —
+    so two runs at different commits see genuinely different skill behavior, including verify.
+    """
+    folder = profile.folder
+    dest = CACHE / sha[:8]
+    skill_dir = dest / folder
+    log = [["m", f"pinning imsdk-skills @ {sha[:10]}"]]
+    if not skill_dir.is_dir():
+        import io
+        import tarfile
+        p = subprocess.run(["git", "-C", str(SKILLS_REPO), "archive", sha, "--", f"skills/prod/{folder}"],
+                           capture_output=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"provision failed: {p.stderr.decode(errors='replace').strip()}")
+        prefix = f"skills/prod/"
+        dest.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tf:
+            for m in tf.getmembers():
+                if m.name.startswith(prefix):
+                    m.name = m.name[len(prefix):]      # drop skills/prod/ → shorter path
+                    tf.extract(m, dest)
+        log.append(["", f"extracted {folder} into cache/skills/{sha[:8]}"])
+    else:
+        log.append(["", "cache hit"])
+    log.append(["g", f"{folder} ready (references intact)"])
+    return log, skill_dir
+
+
+async def generate(prompt_text: str, skill_dir: Path, workdir: Path, model: str, effort: str,
+                    profile: skills.SkillProfile, step_id=None):
+    """Headless Agent SDK session, cwd=workdir, pinned skill read from the shared cache by
+    absolute path. Returns (lines, telemetry)."""
+    from claude_agent_sdk import query, ClaudeAgentOptions
+    skill_md = (skill_dir / "SKILL.md").as_posix()
+    wd = workdir.as_posix()
+    entry_list = "\n".join(f"  {wd}/{f}" for f in profile.entry_files)
+    full = (f"A QIM SDK app-builder skill is provided at:\n  {skill_md}\n"
+            f"Read that SKILL.md and follow its pipeline/API guidance and references/ to generate the "
+            f"app described in the PROMPT below.\n\n"
+            f"Write EXACTLY these files, at these absolute paths — do NOT create any subfolder, "
+            f"and do NOT write anywhere else:\n{entry_list}\n"
+            f"Do not modify the skill folder.\n\n--- PROMPT ---\n{prompt_text}")
+    opts = ClaudeAgentOptions(model=model, effort=effort, cwd=str(workdir),
+                              allowed_tools=["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
+                              permission_mode="bypassPermissions",
+                              include_partial_messages=False,
+                              max_turns=config.GEN_MAX_TURNS, max_budget_usd=config.GEN_MAX_BUDGET_USD,
+                              env=config.model_env())   # explicit qgenie auth (not ambient inheritance)
+    lines, tele = [], {}
+    def emit(line):           # append to the live step as the agent works
+        lines.append(line)
+        if step_id is not None:
+            _append_step(step_id, [line])
+    traj = (workdir / "trajectory.ndjson").open("w", encoding="utf-8")
+    async for m in query(prompt=full, options=opts):
+        t = type(m).__name__
+        if t == "AssistantMessage":
+            for b in m.content:
+                if hasattr(b, "text") and b.text.strip():
+                    emit(["", b.text.strip()[:160]])
+                    traj.write(json.dumps({"type": "assistant", "text": b.text}, default=str) + "\n")
+                elif type(b).__name__ == "ToolUseBlock":
+                    emit(["m", f"· {b.name} {json.dumps(b.input)[:80]}"])
+                    traj.write(json.dumps({"type": "tool_use", "name": b.name, "input": b.input}, default=str) + "\n")
+        elif t == "UserMessage":
+            traj.write(json.dumps({"type": "tool_result", "content": str(getattr(m, "content", ""))[:4000]}, default=str) + "\n")
+        elif t == "ResultMessage":
+            # model_usage is the accurate accounting (covers cache + subagents); sum across models.
+            mu = getattr(m, "model_usage", None) or {}
+            cost = tin = tout = cache = 0
+            for u in mu.values():
+                cost += u.get("costUSD") or 0
+                tin += u.get("inputTokens") or 0
+                tout += u.get("outputTokens") or 0
+                cache += (u.get("cacheCreationInputTokens") or 0) + (u.get("cacheReadInputTokens") or 0)
+            if not mu:  # fallback
+                cost = getattr(m, "total_cost_usd", 0) or 0
+            tele = {"cost": cost, "turns": getattr(m, "num_turns", None),
+                    "session": getattr(m, "session_id", None), "stop": getattr(m, "subtype", None),
+                    "tin": tin, "tout": tout, "cache": cache}
+            emit(["g", f"done: {tele['turns']} turns, ${cost:.3f} "
+                       f"({tin + cache} in / {tout} out tokens)"])
+    traj.close()
+    return lines, tele
+
+
+def verify(workdir: Path, skill_dir: Path, profile: skills.SkillProfile) -> tuple[str, list[list[str]]]:
+    script = skill_dir / "references" / profile.verify_script   # pinned, not the live working tree
+    p = subprocess.run(["bash", str(script), str(workdir)], capture_output=True, text=True)
+    out = (p.stdout + p.stderr).strip().splitlines()[-4:]
+    ok = p.returncode == 0
+    return ("ok" if ok else "fail"), [["g" if ok else "r", l] for l in out]
+
+
+def extract_elements(entry_file: Path, profile: skills.SkillProfile) -> dict:
+    src = entry_file.read_text(encoding="utf-8", errors="replace") if entry_file.is_file() else ""
+    facts = sorted(set(re.findall(profile.element_pattern, src)))
+    imsdk = [e for e in facts if e.startswith(profile.imsdk_prefixes)]
+    opensrc = [e for e in facts if e not in imsdk]
+    return {"imsdk": imsdk, "opensource": opensrc}
+
+
+def static_grade(workdir: Path, golden_elems: dict, profile: skills.SkillProfile) -> tuple[str, dict, list[list[str]]]:
+    got = extract_elements(workdir / profile.primary_entry, profile)
+    gset = set(got["imsdk"]) | set(got["opensource"])
+    core = (set(golden_elems.get("imsdk", [])) | set(golden_elems.get("opensource", []))) - PLUMBING
+    missing = sorted(core - gset)
+    extra = sorted(gset - (set(golden_elems.get("imsdk", [])) | set(golden_elems.get("opensource", []))) - PLUMBING)
+    status = "fail" if missing else "pass"
+    lines = [["g" if not missing else "r", f"elements: {len(gset)} found"]]
+    if missing:
+        lines.append(["r", f"missing core: {', '.join(missing)}"])
+    if extra:
+        lines.append(["y", f"extra (warn): {', '.join(extra)}"])
+    return status, {"extracted": got, "missing": missing, "extra": extra}, lines
+
+
+def _device_env() -> dict:
+    env = {}
+    for line in (DEPLOY_CWD / "configs" / ".env").read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def device_clean(output_files: list[str]) -> None:
+    """rm -f each declared output path on the device (idempotent). Prevents stale files
+    from a prior run being pulled and mistaken for this run's output."""
+    if not output_files:
+        return
+    import paramiko
+    e = _device_env()
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    c.connect(e["DEVICE_IP"], username=e["DEVICE_USER"], password=e["DEVICE_PASSWORD"], timeout=15)
+    try:
+        for p in output_files:
+            _, out, _ = c.exec_command(f"rm -f '{p}'")
+            out.channel.recv_exit_status()   # wait for completion
+    finally:
+        c.close()
+
+
+DEVICE_TIMEOUT_S = config.DEVICE_TIMEOUT_S   # hard cap so a hung deploy fails loudly
+
+# deploy-mode -> runner. Mode A (gst-launch, no build) is the natural next addition — same
+# shape as Mode P, swap deploy_mode_p.py for deploy_mode_a.py. Modes C/D (C/C++) additionally
+# need the build-workspace stage before a runner here makes sense (see DESIGN.md §11 Pending).
+DEVICE_RUNNERS: dict[str, "callable"] = {}
+
+
+def device_stage(profile: skills.SkillProfile, case_id: str, workdir: Path,
+                  output_files: list[str], step_id) -> tuple[str, str]:
+    """Dispatch to the runner for this skill's deploy mode. Returns (runs_status, output_status).
+    A mode with no registered runner yet (e.g. Mode A/C/D) is an honest 'skip', not a fail —
+    we genuinely have no evidence, not evidence of failure. Onboarding a mode = add it here."""
+    runner = DEVICE_RUNNERS.get(profile.deploy_mode)
+    if runner is None:
+        _append_step(step_id, [["y", f"deploy mode '{profile.deploy_mode}' has no device runner "
+                                      f"yet (see app/skills.py) — skipping device gates"]])
+        return "skip", "skip"
+    return runner(case_id, workdir, output_files, step_id)
+
+
+def _device_stage_mode_p(case_id: str, workdir: Path, output_files: list[str], step_id) -> tuple[str, str]:
+    """Mode P: push a Python main.py, run it, pull the output. No build step."""
+    import threading
+
+    def log(cls, line):
+        _append_step(step_id, [[cls, line]])
+
+    try:
+        device_clean(output_files)
+        log("m", f"cleaned {len(output_files)} output path(s) on device")
+    except Exception as ex:
+        log("y", f"cleanup warning: {str(ex)[:80]}")
+
+    pf = subprocess.run(["python", str(DEPLOY_REF / "preflight_check.py"), "--mode", "P",
+                         "--artifact-path", str(workdir)], cwd=str(DEPLOY_CWD), capture_output=True, text=True)
+    if pf.returncode != 0:
+        for l in (pf.stdout + pf.stderr).strip().splitlines()[-3:]:
+            log("r", l.strip()[:120])
+        log("r", "preflight failed")
+        return "fail", "skip"
+    log("g", "preflight passed")
+
+    # stream deploy output line-by-line, with a watchdog timeout
+    proc = subprocess.Popen(["python", str(DEPLOY_REF / "deploy_mode_p.py"), "--artifact-path", str(workdir)],
+                            cwd=str(DEPLOY_CWD), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, bufsize=1)
+    killed = {"v": False}
+    timer = threading.Timer(DEVICE_TIMEOUT_S, lambda: (killed.__setitem__("v", True), proc.kill()))
+    timer.start()
+    try:
+        for l in proc.stdout:
+            l = l.rstrip()
+            if any(k in l for k in ("PLAYING", "[run]", "[pull]", "[ssh]", "[P2]", "result:", "moov", "Error", "FAIL", "Done")):
+                log("g" if ("PLAYING" in l or "Done" in l or "pull" in l) else "", l.strip()[:120])
+    finally:
+        proc.wait()
+        timer.cancel()
+    if killed["v"]:
+        log("r", f"device stage timed out after {DEVICE_TIMEOUT_S}s — killed")
+        return "fail", "skip"
+
+    res_dir = DEPLOY_CWD / "outputs" / "deploy" / workdir.name
+    runs_status, out_status = "fail", "skip"
+    rj = res_dir / "result.json"
+    if rj.is_file():
+        r = json.loads(rj.read_text())
+        playing = bool(r.get("playing_reached"))
+        runs_status = "pass" if playing else "fail"
+        if not playing:
+            out_status = "skip"
+        elif r.get("output_file_size") and r.get("failure_reason") is None:
+            out_status = "pass"
+        else:
+            out_status = "fail"
+        dio = workdir / "device-io"; dio.mkdir(exist_ok=True)
+        for name in ("output.mp4", "device.log", "result.json"):
+            src = res_dir / name
+            if src.is_file():
+                shutil.copy(src, dio / name)
+    return runs_status, out_status
+
+
+DEVICE_RUNNERS["P"] = _device_stage_mode_p
+
+
+# ---------- orchestration ----------
+async def _run_case(case_id: str, run):
+    async with SEM:
+        t0 = datetime.utcnow()
+        workdir = RUNS / run.id / "cases" / case_id
+        workdir.mkdir(parents=True, exist_ok=True)
+        s = SessionLocal(); case = s.get(models.Case, case_id)
+        test = case.test; golden = test.golden
+        prompt_text = (REPO / test.prompt_path).read_text(encoding="utf-8")
+        golden_elems = golden.elements_json if golden else {}
+        meta_path = (REPO / test.prompt_path).parent / "meta.json"
+        meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+        output_files = meta.get("output_files", [])
+        s.close()
+        _set_case(case_id, status="running", artifact_dir=f"runs/{run.id}/cases/{case_id}")
+        tele = {}
+        try:
+            profile = skills.get(run.skill_id)   # unregistered skill -> clean per-case fail, not a crash
+            o = 0
+            plog, skill_dir = provision(profile, run.source_kind, run.resolved_sha)
+            _add_step(case_id, "Provision skill", o, "ok", plog); o += 1
+
+            gstep = _start_step(case_id, "Generate app", o); o += 1
+            # generation goes through a remote model process; retry once on a transient crash
+            glines, tele = [], {}
+            for attempt in (1, 2):
+                try:
+                    glines, tele = await generate(prompt_text, skill_dir, workdir, run.model, run.effort,
+                                                   profile, gstep)
+                    break
+                except Exception as ge:
+                    if attempt == 2:
+                        raise
+                    _append_step(gstep, [["y", f"generation attempt {attempt} failed "
+                                               f"({type(ge).__name__}: {str(ge)[:80]}) — retrying"]])
+            # safety net: if the agent wrote the entry file into a subfolder, relocate it (+ siblings)
+            primary = profile.primary_entry
+            if not (workdir / primary).is_file():
+                found = next((p for p in workdir.rglob(primary)), None)
+                if found:
+                    for p in found.parent.iterdir():
+                        if p.is_file():
+                            shutil.copy(p, workdir / p.name)
+                    _append_step(gstep, [["y", f"relocated artifact from {found.parent.name}/ to workdir root"]])
+            gen_ok = (workdir / primary).is_file()
+            _finish_step(gstep, "ok" if gen_ok else "fail")
+            if not gen_ok:
+                raise RuntimeError(f"generation produced no {primary} in the workdir")
+
+            vstatus, vlines = await asyncio.to_thread(verify, workdir, skill_dir, profile)
+            _add_step(case_id, "Verify artifact", o, vstatus, vlines); o += 1
+
+            sstatus, sev, slines = static_grade(workdir, golden_elems, profile)
+            _add_step(case_id, "Static grade", o, sstatus, slines); o += 1
+            _add_gate(case_id, "static", "pass" if (sstatus == "pass" and vstatus == "ok") else "fail", sev)
+
+            if run.device_required:
+                dstep = _start_step(case_id, "Device (deploy & run)", o); o += 1
+                lock = _device_lock(config.DEVICE_LABEL)
+                if lock.locked():
+                    _append_step(dstep, [["m", "waiting for the device — another case is using it"]])
+                async with lock:
+                    rstatus, ostatus = await asyncio.to_thread(device_stage, profile, case_id, workdir,
+                                                                output_files, dstep)
+                _finish_step(dstep, {"pass": "ok", "skip": "skip"}.get(rstatus, "fail"))
+                _add_gate(case_id, "runs", rstatus, {})
+                _add_gate(case_id, "output", ostatus, {})
+            else:
+                _add_gate(case_id, "runs", "skip", {}); _add_gate(case_id, "output", "skip", {})
+            _add_gate(case_id, "frame", "skip", {"reason": "visual grading not configured"})
+
+            # verdict from gates
+            ss = SessionLocal(); c = ss.get(models.Case, case_id)
+            gstat = {g.gate: g.status for g in c.gates}; ss.close()
+            hard = [gstat.get("static"), gstat.get("runs"), gstat.get("output")]
+            ok = all(x in ("pass", "skip") for x in hard) and gstat.get("static") == "pass"
+            _set_case(case_id, status="ok" if ok else "fail", verdict="pass" if ok else "fail",
+                      duration_ms=int((datetime.utcnow() - t0).total_seconds() * 1000))
+        except Exception as e:
+            # mark any step still 'running' as failed, and record the error; if the error hit
+            # before any step started (e.g. an unregistered skill), add a visible Error step
+            # instead of a case that fails with no explanation anywhere in the UI.
+            msg = f"{type(e).__name__}: {str(e)[:160]}"
+            fs = SessionLocal()
+            running_steps = fs.query(models.Step).filter(models.Step.case_id == case_id,
+                                                          models.Step.status == "running").all()
+            for st in running_steps:
+                st.status = "fail"
+                st.log_json = list(st.log_json) + [["r", msg]]
+            if not running_steps:
+                fs.add(models.Step(case_id=case_id, name="Error", ord=999, status="fail",
+                                   log_json=[["r", msg]]))
+            fs.commit(); fs.close()
+            _set_case(case_id, status="fail", verdict="fail",
+                      duration_ms=int((datetime.utcnow() - t0).total_seconds() * 1000))
+        return tele
+
+
+async def run_executor(run_id: str):
+    s = SessionLocal(); run = s.get(models.Run, run_id); cases = list(run.cases); s.close()
+    teles = await asyncio.gather(*[_run_case(c.id, run) for c in cases])
+    cost = sum(t.get("cost") or 0 for t in teles) or None
+    tin = sum(t.get("tin") or 0 for t in teles) or None
+    tout = sum(t.get("tout") or 0 for t in teles) or None
+    cache = sum(t.get("cache") or 0 for t in teles) or None
+    s = SessionLocal(); run = s.get(models.Run, run_id)
+    run.status = "done"; run.finished_at = datetime.utcnow()
+    run.cost_usd = cost; run.tokens_in = tin; run.tokens_out = tout; run.tokens_cache = cache
+    s.commit(); s.close()
