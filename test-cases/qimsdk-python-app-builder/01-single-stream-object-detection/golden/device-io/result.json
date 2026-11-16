@@ -1,0 +1,38 @@
+{
+  "mode": "P",
+  "phase": "all",
+  "artifact": "golden",
+  "playing_reached": true,
+  "error_lines": [],
+  "output_file_size": "7.0 MB",
+  "output_local_path": "C:\\Users\\gaurmeht\\Workspace\\modelonboarding-demo\\outputs\\deploy\\golden\\output.mp4",
+  "output_local_paths": [
+    "C:\\Users\\gaurmeht\\Workspace\\modelonboarding-demo\\outputs\\deploy\\golden\\output.mp4"
+  ],
+  "rtsp_out": false,
+  "rtsp_url": null,
+  "log_local_path": "C:\\Users\\gaurmeht\\Workspace\\modelonboarding-demo\\outputs\\deploy\\golden\\device.log",
+  "failure_reason": null,
+  "steps": [
+    {
+      "step": "parse_artifact",
+      "status": "ok",
+      "detail": "app=main.py, source=file-source"
+    },
+    {
+      "step": "push_app",
+      "status": "ok",
+      "detail": "/tmp/deploy_p_golden/main.py"
+    },
+    {
+      "step": "run",
+      "status": "ok",
+      "detail": "5.2s, exit 0, playing=True"
+    },
+    {
+      "step": "pull_output",
+      "status": "ok",
+      "detail": "7.0 MB"
+    }
+  ]
+}

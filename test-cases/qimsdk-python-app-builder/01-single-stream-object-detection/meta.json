@@ -1,0 +1,8 @@
+{
+  "artifact_type": "python-app",
+  "device_required": true,
+  "input_files": ["/root/Downloads/qimsdk_samples/media/car_static.mp4"],
+  "model": "/root/Downloads/qimsdk_samples/models/yolox_quantized.tflite",
+  "labels": "/root/Downloads/qimsdk_samples/labels/yolov8.json",
+  "output_files": ["/tmp/obj_detect_out.mp4"]
+}
