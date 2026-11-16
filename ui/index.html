@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIM SDK Skill Evaluator Platform</title>
+<style>
+  :root{
+    --ink:#1f2328; --mut:#656d76; --line:#d1d9e0; --bg:#fff; --hov:#f6f8fa;
+    --ok:#1a7f37; --fail:#d1242f; --none:#afb8c1; --blue:#0969da;
+    --con:#0d1117; --conln:#484f58; --contx:#e6edf3;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:960px;margin:0 auto;padding:40px 28px 96px}
+  a{color:var(--blue);text-decoration:none;cursor:pointer} a:hover{text-decoration:underline}
+
+  header{display:flex;align-items:center;gap:16px}
+  h1{font-size:18px;font-weight:600;letter-spacing:-.01em;margin:0;cursor:pointer}
+  .spacer{flex:1}
+  select,input,.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;color:var(--ink);
+    border-radius:6px;padding:6px 12px;cursor:pointer}
+  input{cursor:text}
+  .btn-primary{background:#1f883d;color:#fff;border-color:#1a7f37;font-weight:500}
+  .btn-ghost{background:#fff}
+
+  nav{display:flex;gap:22px;margin:22px 0 0;border-bottom:1px solid var(--line)}
+  nav a{font-size:13px;color:var(--mut);padding:0 2px 12px;border-bottom:2px solid transparent;margin-bottom:-1px}
+  nav a.active{color:var(--ink);border-bottom-color:#fd8c73;font-weight:500}
+  .skillbar{display:flex;align-items:center;gap:10px;padding:16px 0 18px}
+  .skillbar label{font-size:12px;color:var(--mut)}
+
+  .crumb{font-size:13px;color:var(--mut);margin:0 0 16px}
+  .tcount{color:var(--mut);font-size:12px;margin:0 0 10px}
+  .toolbar{display:flex;align-items:center;margin:0 0 14px}
+  .toolbar h2{font-size:16px;font-weight:600;margin:0}
+
+  /* header + rows share one grid-template per list, so columns always line up pixel-for-pixel —
+     a header div and its row divs are separate elements, but identical templates keep them aligned */
+  .ghead,.lrow{display:grid;align-items:center;column-gap:12px}
+  .ghead{padding:0 12px 10px;border-bottom:1px solid var(--line);font-size:11px;font-weight:500;
+    letter-spacing:.03em;text-transform:uppercase;color:var(--mut)}
+  .ghead .c{text-align:right}
+  .lrow{padding:13px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+  .lrow:hover{background:var(--hov)}
+  .grid-runs{grid-template-columns:1fr 170px 90px 100px}
+  .grid-tests{grid-template-columns:28px 1fr 100px}
+  .lrow .num{color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
+  .lrow .nm{font-weight:500;display:flex;align-items:center;gap:10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .lrow .mid{color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
+  .lrow .r{color:var(--mut);font-size:13px;display:flex;align-items:center;gap:6px;justify-content:flex-end}
+  .sub{color:var(--mut);font-size:12px;font-weight:400;margin-left:8px}
+  code.sha{font-family:var(--mono);font-size:12px;color:var(--ink)}
+
+  .ico{width:15px;height:15px;flex:0 0 auto}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--none);display:inline-block;flex:0 0 auto}
+  .dot.ok{background:var(--ok)} .dot.fail{background:var(--fail)}
+
+  .runhead{display:flex;align-items:center;gap:12px;margin:0 0 4px}
+  .runhead h2{font-size:20px;font-weight:600;margin:0}
+  .badge{font-size:12px;font-weight:500;padding:3px 10px;border-radius:20px;color:#fff}
+  .badge.ok{background:#1f883d} .badge.fail{background:#d1242f}
+  .runmeta{color:var(--mut);font-size:13px;margin:0 0 20px;display:flex;gap:18px;flex-wrap:wrap}
+  .runmeta b{color:var(--ink);font-weight:500}
+
+  .gates{display:flex;gap:18px;font-size:13px;margin:0 0 18px}
+  .gates span{display:flex;align-items:center;gap:7px}
+
+  .step{border:1px solid var(--line);border-bottom:none}
+  .step:last-child{border-bottom:1px solid var(--line);border-radius:0 0 6px 6px}
+  .step:first-child{border-radius:6px 6px 0 0}
+  .step summary{list-style:none;display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;font-size:13px}
+  .step summary::-webkit-details-marker{display:none}
+  .step summary:hover{background:var(--hov)}
+  .caret{color:var(--mut);transition:transform .15s} .step[open] .caret{transform:rotate(90deg)}
+  .sname{flex:1;font-weight:500} .sdur{color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
+  .console{background:var(--con);color:var(--contx);font-family:var(--mono);font-size:12px;line-height:1.7;padding:10px 0;overflow:auto}
+  .cl{display:flex;padding:0 16px;white-space:pre-wrap}
+  .cl:hover{background:#161b22}
+  .cl .n{color:var(--conln);width:34px;flex:0 0 auto;text-align:right;margin-right:16px;user-select:none}
+  .cl .g{color:#3fb950} .cl .y{color:#d29922} .cl .r{color:#f85149} .cl .m{color:#8b949e}
+
+  dl.kv{display:grid;grid-template-columns:130px 1fr;gap:9px 20px;margin:4px 0 18px;font-size:13px}
+  dl.kv dt{color:var(--mut)} dl.kv dd{margin:0;font-family:var(--mono);font-size:12.5px;word-break:break-all}
+  dl.kv dd .def{display:block;font-family:inherit;color:var(--mut);font-size:12px;margin-top:2px}
+  .disc{margin:0 0 12px}
+  .disc summary{cursor:pointer;color:var(--ink);font-size:13px;list-style:none;display:inline-flex;align-items:center;gap:7px;padding:4px 0}
+  .disc summary::-webkit-details-marker{display:none}
+  .disc summary::before{content:"▸";color:var(--mut);transition:transform .15s;display:inline-block}
+  .disc[open] summary::before{transform:rotate(90deg)}
+  pre{margin:8px 0 0;padding:14px 16px;background:var(--hov);border:1px solid var(--line);border-radius:6px;
+    font-family:var(--mono);font-size:12px;white-space:pre-wrap}
+  video{width:360px;max-width:100%;border-radius:6px;background:#000;display:block;margin-top:8px}
+  /* content inside a dropdown: indented + a left rail, so it's visually owned by its summary */
+  .disc-body{margin:4px 0 2px 9px;padding:2px 0 4px 14px;border-left:2px solid var(--line)}
+  .links{display:flex;flex-direction:column;gap:7px;font-size:13px;padding:2px 0 0}
+
+  .form{max-width:520px}
+  .form .fld{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .form .fld label{width:150px;color:var(--mut);font-size:13px}
+  .form .fld .ctl{flex:1}
+  .form input[type=text],.form select{width:100%}
+  .form .hint{color:var(--mut);font-size:12px;margin-top:4px}
+  .form .actions{display:flex;gap:10px;margin-top:20px;align-items:center}
+  .srctoggle{display:flex;gap:8px}
+  .pill{font:inherit;font-size:12.5px;border:1px solid var(--line);background:#fff;color:var(--mut);
+    border-radius:20px;padding:5px 14px;cursor:pointer}
+  .pill.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .chk{display:flex;align-items:center;gap:8px;font-size:13px}
+  .chk input{width:auto}
+  .msg{color:var(--mut);font-size:13px}
+
+  .empty{color:var(--mut);font-size:13px;padding:40px 12px;text-align:center}
+  .note{color:var(--mut);font-size:12px;margin:16px 0 0}
+  .badge.running,.badge.incomplete{background:#6e7781}
+  .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;
+    display:inline-block;animation:sp .8s linear infinite;vertical-align:-2px}
+  .spin.d{border-color:var(--line);border-top-color:var(--mut)}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .activestep{border:1px solid var(--line);border-top:none;border-radius:0 0 6px 6px;padding:10px 14px;
+    display:flex;align-items:center;gap:10px;font-size:13px}
+  .activestep .sname{flex:1;font-weight:500} .activestep .lbl{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 onclick="goRuns()">QIM SDK Skill Evaluator Platform</h1>
+  </header>
+  <nav>
+    <a id="tab-runs" class="active" onclick="go('runs')">Runs</a>
+    <a id="tab-help" onclick="go('help')">Help</a>
+  </nav>
+  <div class="skillbar"><label>Skill</label><select id="skill" onchange="goRuns()"></select></div>
+  <div id="view"></div>
+</div>
+
+<script>
+const api = p => fetch(p).then(r => r.json());
+const skill = () => document.getElementById('skill').value;
+const skillName = () => (SKILLS.find(s=>s.id===skill())||{}).name||skill();
+let SKILLS=[], TAB="runs", suppress=false, poll="";
+
+const checkSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#1a7f37"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm3.78 5.72l-4.5 4.5a.75.75 0 01-1.06 0l-2-2a.75.75 0 111.06-1.06L6.75 8.69l3.97-3.97a.75.75 0 111.06 1.06z"/></svg>`;
+const xSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#d1242f"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm2.72 10.78L8 8.06l-2.72 2.72-1.06-1.06L6.94 7 4.22 4.28l1.06-1.06L8 5.94l2.72-2.72 1.06 1.06L9.06 7l2.72 2.72z"/></svg>`;
+const caret=`<svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
+const sico=s=>s==='ok'||s==='pass'?checkSVG:s==='fail'?xSVG:`<span class="dot"></span>`;
+const dot=s=>`<span class="dot ${s==='ok'||s==='pass'?'ok':s==='fail'?'fail':''}"></span>`;
+// Run.status is exactly one of: running | ok | fail | incomplete (see Help). Never fall through to "fail".
+const runWord=s=>s==='running'?'running':s==='ok'?'pass':s==='incomplete'?'incomplete':'fail';
+const MODELS=["claude-sonnet-5","claude-opus-4-8","claude-haiku-4-5"], EFFORTS=["low","medium","high"];
+// Every status a gate can show. A gate never shows anything outside this list.
+const GATE_REF={
+  static:{title:"Static — code-level checks, no device needed",rows:[
+    ["pass","Verification passed and the extracted element set matches the golden (no required element missing)."],
+    ["fail","Verification failed, or a required element from the golden is missing from the generated code."],
+    ["skip","No golden reference exists for this test, so static comparison could not run."],
+    ["incomplete","Reserved — defined by the grading contract; not yet produced by the current grader."]]},
+  runs:{title:"Runs — did the app execute on the device",rows:[
+    ["pass","The app reached the PLAYING state on the device with no fatal errors."],
+    ["fail","The app deployed but crashed, errored, or never reached PLAYING."],
+    ["skip","Device evaluation wasn't required for this run, or this skill's deploy mode has no device runner yet."],
+    ["incomplete","Reserved — defined by the grading contract; not yet produced by the current grader."]]},
+  output:{title:"Output — is the produced file valid",rows:[
+    ["pass","A valid, finalized output file was produced this run, with the expected size and format."],
+    ["fail","The device reached PLAYING but the output file is missing, empty, or invalid."],
+    ["skip","The device never reached PLAYING, so there's no output to check — or none was expected."],
+    ["incomplete","Reserved — defined by the grading contract; not yet produced by the current grader."]]},
+  frame:{title:"Frame — is the visual result correct",rows:[
+    ["pass","A sampled frame matches the golden frame within tolerance (perceptual compare or reviewer)."],
+    ["fail","A sampled frame differs from the golden beyond tolerance, or looks wrong on review."],
+    ["skip","Visual grading isn't configured for this test — the default for every test today."],
+    ["incomplete","A frame was captured but not yet compared or reviewed."]]},
+};
+// Every status a run or test (case) can show, top to bottom in priority order.
+const STATUS_REF={
+  "Run status":[
+    ["running","At least one case in the run is still pending or executing."],
+    ["pass","Every case in the run finished with status ok."],
+    ["fail","At least one case finished and did not pass."],
+    ["incomplete","The run has no cases — nothing to evaluate."]],
+  "Test (case) status":[
+    ["running","The case is executing, or queued and not yet started (shown as 'pending' internally)."],
+    ["pass","static passed, and runs/output each passed or were legitimately skipped."],
+    ["fail","A hard gate (static/runs/output) failed, or generation/verification itself failed."]],
+};
+const CONFIG_REF={Model:"The .tflite model run in the pipeline's inference stage.",
+  Labels:"The class-label set detections map to.",
+  Input:"The source media the pipeline decodes.",Output:"The file the pipeline encodes and writes.",
+  Duration:"Wall-clock time of the device run (shown once the run finishes)."};
+
+function set(html){document.getElementById('view').innerHTML=html}
+function setHash(h){suppress=true;location.hash=h;setTimeout(()=>suppress=false,0);}
+function tabnav(){document.getElementById('tab-runs').classList.toggle('active',TAB==='runs');
+  document.getElementById('tab-help').classList.toggle('active',TAB==='help')}
+function setSkill(id){if(id&&document.getElementById('skill').value!==id)document.getElementById('skill').value=id;}
+
+function go(t){ setHash(t==='help'?'#help':'#runs'); route(); }
+function goRuns(){ setHash('#runs'); route(); }
+function openRun(id){ setHash('#run/'+id); route(); }
+function openTest(id){ setHash('#case/'+id); route(); }
+function openForm(){ setHash('#new'); route(); }
+
+function route(){
+  const h=location.hash.replace(/^#/,'');
+  if(h.startsWith('run/'))      { TAB='runs'; _run(h.slice(4)); }
+  else if(h.startsWith('case/')){ TAB='runs'; _case(h.slice(5)); }
+  else if(h==='new')            { TAB='runs'; _form(); }
+  else if(h==='help')           { TAB='help'; _help(); }
+  else                          { TAB='runs'; _runs(); }
+}
+window.onhashchange=()=>{ if(!suppress) route(); };
+
+async function _runs(){
+  poll="runs:"+skill(); tabnav();
+  set(`<div class="toolbar"><h2>Runs</h2><div class="spacer"></div>
+      <button class="btn btn-primary" onclick="openForm()">New run</button></div><div class="empty">Loading…</div>`);
+  const runs=await api(`/api/runs?skill=${skill()}`);
+  if(poll!=="runs:"+skill()) return;
+  const body=!runs.length?`<div class="empty">No runs yet for this skill. Start one with New run.</div>`:
+    `<div class="ghead grid-runs"><div>Run</div><div>Date</div><div class="c">Tests</div><div class="c">Status</div></div>
+     ${runs.map(r=>`<div class="lrow grid-runs" onclick="openRun('${r.id}')">
+        <div class="nm"><span>Run #${r.n}<span class="sub"><code class="sha">${r.commit}</code></span></span></div>
+        <div class="mid">${r.started}</div>
+        <div class="r">${r.rate}</div>
+        <div class="r">${r.status==='running'?'<span class="spin d"></span> running':runWord(r.status)}</div></div>`).join("")}`;
+  set(`<div class="toolbar"><h2>Runs</h2><div class="spacer"></div>
+      <button class="btn btn-primary" onclick="openForm()">New run</button></div>${body}`);
+  if(runs.some(r=>r.status==='running')) setTimeout(()=>{ if(poll==="runs:"+skill()) _runs(); },2500);
+}
+
+let srcMode='git';
+function srcCtlHtml(){
+  return srcMode==='git'
+    ? `<input type="text" id="f-commit" value="HEAD"><div class="hint">sha, branch, or tag — pinned to a commit at run time</div>`
+    : `<input type="file" id="f-upload" accept=".zip"><div class="hint">a .zip with this skill's SKILL.md at its root (or one folder deep) — pinned by content hash</div>`;
+}
+function setSrcMode(m){
+  srcMode=m;
+  document.getElementById('src-git').classList.toggle('active', m==='git');
+  document.getElementById('src-upload').classList.toggle('active', m==='upload');
+  document.getElementById('src-ctl').innerHTML=srcCtlHtml();
+}
+function _form(){ poll=""; tabnav(); srcMode='git';
+  set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / New run</p>
+   <h2 style="font-size:16px;margin:0 0 6px">Start a run</h2>
+   <p class="tcount">Evaluates all tests for the selected skill at one commit or an uploaded skill. Maps to a RunRequest.</p>
+   <div class="form">
+     <div class="fld"><label>Skill</label><div class="ctl"><b>${skillName()}</b></div></div>
+     <div class="fld"><label>Skill source</label><div class="ctl">
+        <div class="srctoggle">
+          <button type="button" class="pill active" id="src-git" onclick="setSrcMode('git')">Pinned commit</button>
+          <button type="button" class="pill" id="src-upload" onclick="setSrcMode('upload')">Upload a skill</button>
+        </div>
+        <div id="src-ctl" style="margin-top:10px">${srcCtlHtml()}</div></div></div>
+     <div class="fld"><label>Model</label><div class="ctl">
+        <select id="f-model">${MODELS.map(m=>`<option ${m==='claude-sonnet-5'?'selected':''}>${m}</option>`).join("")}</select></div></div>
+     <div class="fld"><label>Effort</label><div class="ctl">
+        <select id="f-effort">${EFFORTS.map(e=>`<option ${e==='low'?'selected':''}>${e}</option>`).join("")}</select></div></div>
+     <div class="fld"><label>Device</label><div class="ctl"><span class="chk"><input type="checkbox" id="f-device" checked> required (off disables runtime checks -> skip, not fail)</span></div></div>
+     <div class="actions"><button class="btn btn-primary" onclick="startRun()">Start run</button>
+        <button class="btn btn-ghost" onclick="goRuns()">Cancel</button><span class="msg" id="f-msg"></span></div>
+   </div>`);
+}
+async function startRun(){
+  const msg=document.getElementById('f-msg');
+  let skillSource;
+  if(srcMode==='upload'){
+    const f=document.getElementById('f-upload');
+    if(!f.files.length){ msg.textContent="choose a .zip to upload"; return; }
+    msg.textContent="uploading…";
+    const fd=new FormData(); fd.append('file', f.files[0]);
+    const ur=await fetch('/api/skills/upload',{method:'POST',body:fd});
+    const uj=await ur.json();
+    if(!ur.ok){ msg.textContent=uj.detail||"upload failed"; return; }
+    skillSource={kind:"upload",upload_id:uj.upload_id,filename:uj.filename};
+  } else {
+    skillSource={kind:"git",ref:document.getElementById('f-commit').value.trim()||"HEAD"};
+  }
+  const body={source:{kind:"portal"},skill:{name:skillName(),source:skillSource},
+    prompts:["*"],generation:{model:document.getElementById('f-model').value,effort:document.getElementById('f-effort').value},
+    device:{required:document.getElementById('f-device').checked}};
+  msg.textContent="submitting…";
+  const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json();
+  if(r.ok && j.run_id){ openRun(j.run_id); }
+  else { msg.textContent = j.detail||"could not start"; }
+}
+
+async function _run(id){ poll="run:"+id; tabnav();
+  if(!document.querySelector('.runhead')) set(`<div class="empty">Loading…</div>`);
+  const r=await api(`/api/runs/${id}`); if(poll!=="run:"+id) return;
+  setSkill(r.skill_id);
+  const srcLabel=r.source_kind==='upload'?'Uploaded skill':'Commit';
+  const meta={Skill:r.skill,[srcLabel]:r.commit,Model:r.model,Effort:r.effort,Device:r.device||'—',
+    Cost:r.cost,Tokens:r.tokens,Started:r.started,Duration:r.dur};
+  const cstat=c=>(c.status==='running'||c.status==='pending')?'<span class="spin d"></span> running':(c.status==='ok'?'pass':c.status);
+  const rows=r.cases.map((c,i)=>`<div class="lrow grid-tests" onclick="openTest('${c.id}')">
+      <div class="num">${i+1}</div><div class="nm">${c.test}</div><div class="r">${cstat(c)}</div></div>`).join("");
+  const badge=r.status==='running'?'<span class="spin"></span> running':r.status==='incomplete'?'incomplete':r.rate+' passed';
+  set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / Run #${r.n}</p>
+   <div class="runhead"><h2>Run #${r.n}</h2><span class="badge ${r.status}">${badge}</span><span class="spacer"></span><span style="color:var(--mut);font-size:12.5px">${r.started}</span></div>
+   <details class="disc" style="margin:2px 0 18px"><summary>Details</summary>
+     <div class="disc-body"><dl class="kv" style="margin:0">${Object.entries(meta).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>
+   <div class="ghead grid-tests"><div>#</div><div>Test</div><div class="c">Result</div></div>
+   ${rows}`);
+  if(r.status==='running') setTimeout(()=>{ if(poll==="run:"+id) _run(id); },2500);
+}
+
+async function _case(id){ poll="case:"+id; tabnav();
+  if(!document.querySelector('.runhead')) set(`<div class="empty">Loading…</div>`);
+  const c=await api(`/api/cases/${id}`); if(poll!=="case:"+id) return;
+  setSkill(c.skill_id);
+  const prompt=await fetch(c.prompt_ref).then(r=>r.text()).catch(()=>"(prompt unavailable)");
+  const el=c.elements||{imsdk:[],opensource:[]};
+  const files=c.files||{}, output=c.output||{};
+  const running = c.status==='running'||c.status==='pending';
+  const badge=running?'<span class="spin"></span> running':(c.status==='ok'?'pass':c.status);
+  const STAGES=["Provision skill","Generate app","Verify artifact","Static grade","Device (deploy & run)"];
+  const done=c.steps.map(s=>s.name);
+  const nextStage=STAGES.find(n=>!done.includes(n));
+  const hasRunningStep=c.steps.some(s=>s.status==='running');
+  // only show a synthetic "next stage" row during gaps (no step is actively streaming)
+  const activeRow = (running && !hasRunningStep)
+    ? `<div class="activestep"><span class="spin d"></span><span class="sname">${nextStage||'finishing'}</span><span class="lbl">in progress</span></div>`
+    : '';
+  const order=["Input","Model","Labels","Output","Duration"];
+  const ck=[...order.filter(k=>k in c.config), ...Object.keys(c.config).filter(k=>!order.includes(k))];
+  const outArt = Object.keys(output).length ? `
+   <details class="disc"><summary>Output artifacts</summary>
+     <div class="disc-body">
+       ${output["output.mp4"]?`<details class="disc" style="margin:0 0 8px"><summary>Output video</summary><div class="disc-body"><video src="${output["output.mp4"]}" controls muted></video></div></details>`:''}
+       <div class="links">
+         ${output["device.log"]?`<a href="${output["device.log"]}">device.log</a>`:''}
+         ${output["result.json"]?`<a href="${output["result.json"]}">result.json</a>`:''}
+       </div>
+     </div>
+   </details>` : '';
+  set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / <a onclick="openRun('${c.run_id}')">Run #${c.run_n}</a> / ${c.test}</p>
+   <div class="runhead"><h2>${c.test}</h2><span class="badge ${running?'running':c.status}">${badge}</span></div>
+   <details class="disc" style="margin-top:12px"><summary>Prompt</summary>
+     <div class="disc-body"><pre style="margin-top:0">${prompt.replace(/</g,'&lt;')}</pre></div></details>
+   <dl class="kv">${ck.map(k=>`<dt>${k}</dt><dd>${c.config[k]}</dd>`).join("")}</dl>
+   ${Object.keys(files).length?`<details class="disc"><summary>Generated files</summary>
+     <div class="disc-body"><div class="links">${Object.entries(files).map(([k,v])=>`<a href="${v}">${k}</a>`).join("")}</div></div></details>`:''}
+   ${outArt}
+   <div style="margin:16px 0 4px;display:flex;align-items:baseline;gap:12px">
+     <span style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)">Steps</span>
+     ${c.trajectory?`<a href="${c.trajectory}" style="font-size:12px">agent trajectory</a>`:''}
+   </div>
+   ${c.steps.map((s,si)=>`<details class="step" ${(si===c.steps.length-1||s.status==='running')?'open':''}>
+     <summary>${caret}${s.status==='running'?'<span class="spin d"></span>':sico(s.status)}<span class="sname">${s.name}</span><span class="sdur">${s.status==='running'?'running':s.dur}</span></summary>
+     <div class="console">${s.lines.length?s.lines.map((l,i)=>`<div class="cl"><span class="n">${i+1}</span><span class="${l[0]}">${l[1].replace(/</g,'&lt;')}</span></div>`).join(""):'<div class="cl"><span class="m">waiting for output…</span></div>'}</div>
+   </details>`).join("")}
+   ${activeRow}`);
+  if(running) setTimeout(()=>{ if(poll==="case:"+id) _case(id); },2500);
+}
+
+async function _help(){ poll=""; tabnav();
+  const sectionLabel=t=>`<div style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:20px 0 8px">${t}</div>`;
+  const gateBlocks=Object.entries(GATE_REF).map(([g,info])=>`
+    <div style="margin-bottom:16px">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px">${g}<span style="color:var(--mut);font-weight:400"> — ${info.title.split(' — ')[1]}</span></div>
+      <dl class="kv" style="margin:0 0 0 2px">${info.rows.map(([st,m])=>`<dt>${st}</dt><dd>${m}</dd>`).join("")}</dl>
+    </div>`).join("");
+  const statusBlocks=Object.entries(STATUS_REF).map(([title,rows])=>`
+    <div style="margin-bottom:16px">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px">${title}</div>
+      <dl class="kv" style="margin:0 0 0 2px">${rows.map(([st,m])=>`<dt>${st}</dt><dd>${m}</dd>`).join("")}</dl>
+    </div>`).join("");
+  const configRows=`<dl class="kv" style="margin:0 0 0 2px">${Object.entries(CONFIG_REF).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+
+  let exampleBlock="";
+  const runs=await api(`/api/runs?skill=${skill()}`);
+  if(runs.length){
+    const r=await api(`/api/runs/${runs[0].id}`); const c=await api(`/api/cases/${r.cases[0].id}`);
+    exampleBlock=`${sectionLabel('Live example — one real test')}
+     <div style="border:1px solid var(--line);border-radius:6px;padding:14px 18px;background:var(--hov)">
+       <div style="font-weight:600;margin:2px 0 8px">${c.test}</div>
+       <dl class="kv">
+         ${['static','runs','output','frame'].map(g=>`<dt>${g}</dt><dd>${c.gates[g]||'—'}</dd>`).join("")}
+         ${Object.entries(c.config).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}
+       </dl></div>`;
+  }
+
+  set(`<p class="tcount">Every status a gate, run, or test can show — nothing appears outside this list.</p>
+   ${sectionLabel('Gates')}
+   ${gateBlocks}
+   ${sectionLabel('Overall status')}
+   ${statusBlocks}
+   ${sectionLabel('Config fields (free-form, not a fixed set)')}
+   ${configRows}
+   ${exampleBlock}
+   <p class="note">A run evaluates all tests for the selected skill at one commit.</p>`);
+}
+
+async function boot(){
+  SKILLS=await api('/api/skills');
+  document.getElementById('skill').innerHTML=SKILLS.map(s=>`<option value="${s.id}">${s.name}</option>`).join("");
+  route();
+}
+boot();
+</script>
+</body>
+</html>
