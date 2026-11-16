@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIMSDK Eval Service — Dashboard (mockup)</title>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#2f81f7; --accent2:#1f6feb;
+    --green:#3fb950; --red:#f85149; --grey:#6e7681; --amber:#d29922; --purple:#bc8cff;
+    --radius:10px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  code,.mono { font-family:ui-monospace,SFMono-Regular,"SF Mono",Consolas,monospace; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+
+  .app { display:flex; min-height:100vh; }
+  aside { width:230px; background:#010409; border-right:1px solid var(--line);
+    padding:16px 12px; position:sticky; top:0; height:100vh; flex-shrink:0; }
+  .brand { display:flex; align-items:center; gap:9px; padding:6px 8px 14px; }
+  .brand .logo { width:26px; height:26px; border-radius:7px;
+    background:linear-gradient(135deg,var(--accent),var(--purple)); display:grid; place-items:center;
+    font-weight:800; color:#fff; font-size:14px; }
+  .brand b { font-size:14px; } .brand span { color:var(--muted); font-size:11px; display:block; }
+  nav button { width:100%; text-align:left; background:transparent; border:0; color:var(--muted);
+    padding:8px 10px; border-radius:7px; cursor:pointer; font:inherit; display:flex; gap:9px; align-items:center; margin:1px 0; }
+  nav button:hover { background:var(--panel); color:var(--text); }
+  nav button.active { background:var(--panel2); color:var(--text); font-weight:600; }
+  nav .ico { width:16px; text-align:center; opacity:.9; }
+  nav .sect { color:#555c66; font-size:10px; text-transform:uppercase; letter-spacing:.08em; padding:14px 10px 4px; }
+
+  main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  header.top { border-bottom:1px solid var(--line); padding:14px 26px; display:flex; align-items:center; gap:14px;
+    position:sticky; top:0; background:rgba(13,17,23,.85); backdrop-filter:blur(8px); z-index:5; }
+  header.top h1 { font-size:16px; margin:0; } header.top .crumb { color:var(--muted); font-size:13px; }
+  .spacer { flex:1; }
+  .wrap { padding:22px 26px 60px; max-width:1180px; width:100%; }
+
+  .btn { background:var(--accent2); color:#fff; border:0; padding:7px 13px; border-radius:7px;
+    font:inherit; font-weight:600; cursor:pointer; }
+  .btn:hover { background:var(--accent); } .btn.ghost { background:var(--panel2); border:1px solid var(--line); color:var(--text); }
+  .btn.sm { padding:4px 9px; font-size:12px; }
+
+  .page { display:none; } .page.active { display:block; }
+  .grid { display:grid; gap:14px; }
+  .kpis { grid-template-columns:repeat(4,1fr); margin-bottom:20px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px; }
+  .kpi .label { color:var(--muted); font-size:12px; } .kpi .val { font-size:26px; font-weight:700; margin-top:3px; }
+  .kpi .sub { color:var(--muted); font-size:11px; margin-top:2px; }
+
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); font-size:13px; vertical-align:middle; }
+  th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  tr.click { cursor:pointer; } tr.click:hover td { background:var(--panel2); }
+
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; vertical-align:middle; }
+  .dot.green{background:var(--green);} .dot.red{background:var(--red);} .dot.grey{background:var(--grey);}
+  .dot.amber{background:var(--amber);} .dot.run{background:var(--accent); box-shadow:0 0 0 0 rgba(47,129,247,.6); animation:pulse 1.4s infinite;}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(47,129,247,.55)}70%{box-shadow:0 0 0 7px rgba(47,129,247,0)}100%{box-shadow:0 0 0 0 rgba(47,129,247,0)}}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:middle;}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--line); }
+  .pill.green{color:var(--green);border-color:#204d2b;background:#0f2417;}
+  .pill.red{color:var(--red);border-color:#5a1f1f;background:#2a1414;}
+  .pill.grey{color:var(--muted);}
+  .pill.blue{color:var(--accent);border-color:#1a3a63;background:#0d1f38;}
+  .pill.amber{color:var(--amber);border-color:#4d3c10;background:#231c07;}
+  .pill.purple{color:var(--purple);border-color:#3a2a5a;background:#1a132a;}
+
+  .gates { display:flex; gap:7px; align-items:center; }
+  .gate { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+
+  .muted{color:var(--muted);} .mono.sm{font-size:12px;}
+  h2{font-size:19px;margin:0 0 4px;} h3{font-size:14px;margin:22px 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:600;}
+  .sub-tabs{display:flex;gap:4px;margin:8px 0 18px;border-bottom:1px solid var(--line);}
+  .sub-tabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:9px 13px;cursor:pointer;font:inherit;}
+  .sub-tabs button.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600;}
+
+  label.f{display:block;margin:12px 0 5px;font-size:12px;color:var(--muted);font-weight:600;}
+  input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px 10px;font:inherit;}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:14px;} .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;}
+  .hint{color:var(--muted);font-size:11px;margin-top:4px;}
+  .back{color:var(--muted);cursor:pointer;font-size:13px;} .back:hover{color:var(--text);}
+
+  .bar{height:7px;border-radius:4px;background:var(--panel2);overflow:hidden;}
+  .bar>i{display:block;height:100%;}
+  .logbox{background:#010409;border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-family:ui-monospace,monospace;font-size:12px;color:#c9d1d9;white-space:pre-wrap;max-height:260px;overflow:auto;}
+  .kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;font-size:13px;}
+  .kv .k{color:var(--muted);} .kv .v{font-family:ui-monospace,monospace;}
+  .tagf{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;}
+  .tag{padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-size:12px;color:var(--muted);}
+  .tag.on{background:#0d1f38;border-color:#1a3a63;color:var(--accent);}
+  .expand{cursor:pointer;color:var(--accent);font-size:12px;}
+  .preview{display:none;background:#010409;border:1px solid var(--line);border-radius:7px;padding:11px 13px;margin:7px 0;white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;color:#c9d1d9;}
+  .preview.show{display:block;}
+  .banner{background:#0d1f38;border:1px solid #1a3a63;color:#cfe3ff;padding:9px 14px;border-radius:8px;font-size:12px;margin-bottom:16px;}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="logo">Q</div><div><b>QIMSDK Eval</b><span>skill evaluation service</span></div></div>
+    <nav>
+      <button class="active" data-nav="runs"><span class="ico">▦</span> Runs</button>
+      <button data-nav="newrun"><span class="ico">＋</span> New Run</button>
+      <div class="sect">Dataset</div>
+      <button data-nav="pool"><span class="ico">▤</span> Prompt Pool</button>
+      <button data-nav="suites"><span class="ico">▣</span> Test Suites</button>
+      <div class="sect">Infra</div>
+      <button data-nav="devices"><span class="ico">▰</span> Device Hub</button>
+      <button data-nav="review"><span class="ico">◉</span> Review Queue</button>
+    </nav>
+    <div style="position:absolute;bottom:16px;left:12px;right:12px;" class="muted mono" >
+      <div style="font-size:11px;">● connected · SSE live</div>
+      <div style="font-size:10px;margin-top:4px;">mockup — dummy data only</div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="top">
+      <h1 id="crumb">Runs</h1>
+      <div class="spacer"></div>
+      <button class="btn" onclick="go('newrun')">＋ New Run</button>
+    </header>
+    <div class="wrap">
+
+      <!-- RUNS LIST -->
+      <section class="page active" id="runs">
+        <div class="grid kpis">
+          <div class="card kpi"><div class="label">Runs today</div><div class="val">7</div><div class="sub">+3 vs yesterday</div></div>
+          <div class="card kpi"><div class="label">Static pass rate</div><div class="val" style="color:var(--green)">96%</div><div class="sub">last 50 cases</div></div>
+          <div class="card kpi"><div class="label">L1 play rate</div><div class="val" style="color:var(--amber)">80%</div><div class="sub">device gate</div></div>
+          <div class="card kpi"><div class="label">Spend today</div><div class="val">$4.82</div><div class="sub">avg $0.041/case</div></div>
+        </div>
+        <div class="card" style="padding:0;">
+          <table>
+            <thead><tr><th style="width:30px"></th><th>Run</th><th>Trigger</th><th>Skill @ commit</th><th>Suite</th><th>Gates</th><th>Cost</th><th>Duration</th><th></th></tr></thead>
+            <tbody id="runsTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RUN DETAIL -->
+      <section class="page" id="rundetail">
+        <div class="back" onclick="go('runs')">← Back to runs</div>
+        <div style="display:flex;align-items:center;gap:12px;margin:10px 0 4px;">
+          <h2 id="rdTitle">Run #1042</h2>
+          <span class="pill blue" id="rdState">running</span>
+        </div>
+        <div class="muted mono sm" id="rdMeta"></div>
+
+        <div class="grid kpis" style="margin-top:18px;">
+          <div class="card kpi"><div class="label">Cases</div><div class="val" id="rdCases">30</div><div class="sub"><span id="rdDone">18</span> complete</div></div>
+          <div class="card kpi"><div class="label">Static</div><div class="val" style="color:var(--green)" id="rdStatic">29/30</div><div class="sub">structure + hallucination</div></div>
+          <div class="card kpi"><div class="label">L1 plays</div><div class="val" style="color:var(--amber)" id="rdL1">—</div><div class="sub">device, Stage 2+</div></div>
+          <div class="card kpi"><div class="label">Spend</div><div class="val" id="rdCost">$1.21</div><div class="sub"><span id="rdWall">4m 12s</span> wall-clock</div></div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:10px;margin:6px 0 10px;">
+          <h3 style="margin:0;">Cases</h3><div class="spacer"></div>
+          <span class="muted" style="font-size:12px;">fan-out: <b id="rdFan">10</b> concurrent · <span id="rdQueued">2</span> queued</span>
+        </div>
+        <div class="card" style="padding:0;">
+          <table>
+            <thead><tr><th style="width:30px"></th><th>Case · prompt</th><th>Type</th><th>static</th><th>build</th><th>L1</th><th>L2</th><th>judge</th><th>cost</th><th>dur</th></tr></thead>
+            <tbody id="casesTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CASE DETAIL -->
+      <section class="page" id="casedetail">
+        <div class="back" onclick="go('rundetail')">← Back to run</div>
+        <h2 id="cdTitle" style="margin:10px 0 2px;">Case · object detection MP4→MP4</h2>
+        <div class="muted mono sm" id="cdMeta"></div>
+
+        <div class="sub-tabs" id="cdTabs">
+          <button class="active" data-ctab="overview">Overview</button>
+          <button data-ctab="artifacts">Artifacts</button>
+          <button data-ctab="trajectory">Trajectory</button>
+          <button data-ctab="telemetry">Telemetry (raw)</button>
+        </div>
+
+        <div class="ctab" id="ctab-overview">
+          <div class="row2">
+            <div class="card">
+              <h3 style="margin-top:0;">Grading gates</h3>
+              <div id="cdGates"></div>
+            </div>
+            <div class="card">
+              <h3 style="margin-top:0;">Prompt</h3>
+              <div class="logbox" id="cdPrompt"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ctab" id="ctab-artifacts" style="display:none;">
+          <div class="card">
+            <h3 style="margin-top:0;">Generated artifact bundle</h3>
+            <table><thead><tr><th>file</th><th>type</th><th>size</th><th></th></tr></thead>
+            <tbody>
+              <tr><td class="mono">pipeline.sh</td><td><span class="pill grey">entry</span></td><td>1.1 KB</td><td><a href="#">open</a></td></tr>
+              <tr><td class="mono">README.md</td><td><span class="pill grey">doc</span></td><td>2.4 KB</td><td><a href="#">open</a></td></tr>
+            </tbody></table>
+            <h3>pipeline.sh</h3>
+            <div class="logbox">gst-launch-1.0 -e filesrc location=$HOME/.../Draw_1080p.mp4 ! \
+  qtdemux ! queue ! h264parse ! v4l2h264dec ! \
+  qtivtransform ! 'video/x-raw,format=NV12' ! \
+  qtimltflite delegate=external \
+    external-delegate-path=libQnnTFLiteDelegate.so \
+    model=$HOME/.../yolox_w8a8.tflite ! \
+  qtimlvdetection module=yolov8 threshold=51.0 \
+    labels=$HOME/.../yolov8.json ! \
+  qtioverlay ! queue ! v4l2h264enc ! h264parse ! mp4mux ! \
+  filesink location=$HOME/.../obj_detect_out.mp4</div>
+          </div>
+        </div>
+
+        <div class="ctab" id="ctab-trajectory" style="display:none;">
+          <div class="card">
+            <h3 style="margin-top:0;">Agent trajectory <span class="muted">(stored verbatim · stream.ndjson)</span></h3>
+            <div class="logbox" id="cdTraj"></div>
+          </div>
+        </div>
+
+        <div class="ctab" id="ctab-telemetry" style="display:none;">
+          <div class="banner">Everything the session emitted is stored raw — reports strip down at read time. This is the full record for one case.</div>
+          <div class="card"><div class="kv" id="cdTelemetry"></div></div>
+        </div>
+      </section>
+
+      <!-- NEW RUN -->
+      <section class="page" id="newrun">
+        <h2>New Run</h2>
+        <p class="muted">This form builds one <code>RunRequest</code> and <code>POST</code>s it to <code>/runs</code> — the exact same shape a PR webhook produces.</p>
+        <div class="row2">
+          <div class="card">
+            <label class="f">Skills repo commit (pinned)</label>
+            <input value="8912549" class="mono">
+            <div class="hint">Immutable — makes two runs comparable. A PR fills this with its head SHA.</div>
+
+            <label class="f">Skills to evaluate</label>
+            <select multiple size="3">
+              <option selected>qimsdk-gstreamer-app-builder</option>
+              <option>qimsdk-cpp-app-builder</option>
+              <option>qimsdk-python-app-builder</option>
+            </select>
+
+            <div class="row2">
+              <div><label class="f">Tier</label>
+                <select><option>basic (~30)</option><option selected>comprehensive (~100)</option><option>full (~200)</option><option>— explicit suite —</option></select></div>
+              <div><label class="f">Suite</label>
+                <select><option>comprehensive-gstreamer v4</option><option>smoke</option></select></div>
+            </div>
+          </div>
+          <div class="card">
+            <label class="f">Generator model</label>
+            <select><option selected>claude-sonnet-5</option><option>claude-opus-4-8</option><option>claude-haiku-4-5</option></select>
+            <div class="row2">
+              <div><label class="f">Effort</label><select><option selected>low</option><option>medium</option><option>high</option></select></div>
+              <div><label class="f">Max concurrency</label><input value="10" class="mono"><div class="hint">ceiling 10 (API throttles higher)</div></div>
+            </div>
+
+            <label class="f">Grading depth</label>
+            <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:4px;">
+              <label style="display:flex;gap:7px;align-items:center;"><input type="checkbox" checked style="width:auto"> static</label>
+              <label style="display:flex;gap:7px;align-items:center;"><input type="checkbox" checked style="width:auto"> L1 plays</label>
+              <label style="display:flex;gap:7px;align-items:center;"><input type="checkbox" style="width:auto"> L2 correctness</label>
+              <label style="display:flex;gap:7px;align-items:center;"><input type="checkbox" style="width:auto"> judge</label>
+            </div>
+
+            <label class="f">Judge model <span class="muted">(separate from generator)</span></label>
+            <select><option>— disabled —</option><option>claude-opus-4-8</option></select>
+
+            <div class="row2">
+              <div><label class="f">Device required</label><select><option>yes</option><option selected>skip if unavailable</option></select></div>
+              <div><label class="f">Device type</label><select><option selected>IQ9075-EVK</option><option>any</option></select></div>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
+          <button class="btn" onclick="go('rundetail')">▶ Submit run</button>
+          <a href="walkthrough.html" class="btn ghost">↗ Watch this flow animated</a>
+          <a href="architecture.html" class="btn ghost">↗ Architecture map</a>
+          <span class="muted" style="font-size:12px;">resolves to ~100 cases · est. ~$4.10 · ~9 min</span>
+        </div>
+      </section>
+
+      <!-- PROMPT POOL -->
+      <section class="page" id="pool">
+        <h2>Prompt Pool <span class="muted" style="font-size:14px;">— 604 tests</span></h2>
+        <p class="muted">The common pool. Build a suite by filtering on tags, then selecting. Preview is expandable so a long list never blows up the screen.</p>
+        <div class="tagf" id="poolTags"></div>
+        <div class="card" style="padding:0;">
+          <table>
+            <thead><tr><th style="width:34px"><input type="checkbox" style="width:auto"></th><th>Prompt</th><th>Tags</th><th></th></tr></thead>
+            <tbody id="poolTbody"></tbody>
+          </table>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:10px;">
+          <button class="btn sm">Select all filtered</button>
+          <button class="btn ghost sm">Add 3 selected to suite…</button>
+        </div>
+      </section>
+
+      <!-- SUITES -->
+      <section class="page" id="suites">
+        <h2>Test Suites</h2>
+        <p class="muted">Named, versioned selections from the pool. Tiers resolve to these.</p>
+        <div class="grid" style="grid-template-columns:repeat(3,1fr);">
+          <div class="card"><div style="display:flex;justify-content:space-between;"><b>basic</b><span class="pill grey">v2</span></div><div class="muted" style="margin:6px 0;">30 tests · smoke-level breadth</div><div class="bar"><i style="width:100%;background:var(--green)"></i></div><div style="margin-top:10px;"><a href="#">edit</a> · <a href="#">preview</a></div></div>
+          <div class="card"><div style="display:flex;justify-content:space-between;"><b>comprehensive-gstreamer</b><span class="pill grey">v4</span></div><div class="muted" style="margin:6px 0;">98 tests · gstreamer focus</div><div class="bar"><i style="width:100%;background:var(--accent)"></i></div><div style="margin-top:10px;"><a href="#">edit</a> · <a href="#">preview</a></div></div>
+          <div class="card"><div style="display:flex;justify-content:space-between;"><b>full</b><span class="pill grey">v1</span></div><div class="muted" style="margin:6px 0;">204 tests · all skills</div><div class="bar"><i style="width:100%;background:var(--purple)"></i></div><div style="margin-top:10px;"><a href="#">edit</a> · <a href="#">preview</a></div></div>
+        </div>
+      </section>
+
+      <!-- DEVICES -->
+      <section class="page" id="devices">
+        <h2>Device Hub</h2>
+        <p class="muted">Standalone REST service. Owns the registry, leasing, health, and (later) failover. SSH stays internal to the hub.</p>
+        <div class="card" style="padding:0;">
+          <table>
+            <thead><tr><th style="width:30px"></th><th>Device</th><th>Model / OS</th><th>Capabilities</th><th>Health</th><th>Lease</th></tr></thead>
+            <tbody>
+              <tr><td><span class="dot green"></span></td><td class="mono">iq9075-01</td><td>IQ9075-EVK / QLI 2.1</td><td><span class="pill grey">camera</span> <span class="pill grey">display</span> <span class="pill grey">npu-htp</span></td><td><span class="pill green">healthy</span></td><td class="mono sm">run #1042 · 2m left</td></tr>
+              <tr><td><span class="dot grey"></span></td><td class="mono">iq8075-01</td><td>IQ8075-EVK / QLI 2.1</td><td><span class="pill grey">camera</span> <span class="pill grey">display</span></td><td><span class="pill grey">not registered</span></td><td class="muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="banner" style="margin-top:16px;">On a bad/unreachable device (Stage 8) the hub notifies a human (Teams + email to gaurmeht@qti.qualcomm.com), leases another if available, and re-admits after a manual restart + health check.</div>
+      </section>
+
+      <!-- REVIEW QUEUE -->
+      <section class="page" id="review">
+        <h2>Review Queue <span class="muted" style="font-size:14px;">— L2 visual correctness</span></h2>
+        <p class="muted">Inherently visual outputs (display / RTSP) are batched here with pre-populated hints — never a terminal-blocking prompt.</p>
+        <div class="card">
+          <table>
+            <thead><tr><th>Case</th><th>Output</th><th>Hint</th><th>Verdict</th></tr></thead>
+            <tbody>
+              <tr><td>#1042 · gesture detection (display)</td><td><a href="#">▶ frame grab</a></td><td><span class="pill green">L1 pass</span> <span class="pill blue">fidelity 3/3</span></td><td><button class="btn sm">✓ correct</button> <button class="btn ghost sm">✗</button></td></tr>
+              <tr><td>#1039 · pose overlay (rtsp-out)</td><td><a href="#">▶ clip</a></td><td><span class="pill amber">L1 flaky</span></td><td><button class="btn sm">✓ correct</button> <button class="btn ghost sm">✗</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+/* ---------- dummy data ---------- */
+const runs = [
+  {id:1042,state:"running",trigger:["portal","user:gaurmeht"],skill:"gstreamer",commit:"8912549",suite:"comprehensive v4",gates:{static:"run",l1:"run"},cost:"$1.21",dur:"4m 12s"},
+  {id:1041,state:"pass",trigger:["pr","#231"],skill:"gstreamer",commit:"a1b2c3d",suite:"basic v2",gates:{static:"green",l1:"green"},cost:"$0.94",dur:"3m 02s"},
+  {id:1040,state:"fail",trigger:["pr","#230"],skill:"cpp",commit:"a1b2c3d",suite:"basic v2",gates:{static:"green",l1:"red"},cost:"$1.37",dur:"6m 44s"},
+  {id:1039,state:"pass",trigger:["portal","user:gaurmeht"],skill:"python",commit:"8912549",suite:"smoke",gates:{static:"green",l1:"green"},cost:"$0.21",dur:"1m 18s"},
+  {id:1038,state:"incomplete",trigger:["pr","#229"],skill:"gstreamer",commit:"ff00aa1",suite:"basic v2",gates:{static:"green",l1:"grey"},cost:"$0.88",dur:"2m 55s"},
+];
+const stDot={pass:"green",fail:"red",running:"run",incomplete:"grey"};
+const stPill={pass:["green","passed"],fail:["red","failed"],running:["blue","running"],incomplete:["grey","incomplete"]};
+function trg(t){const m={pr:["purple","PR "+t[1]],portal:["blue","portal"]};const x=m[t[0]];return `<span class="pill ${x[0]}">${x[1]}</span>`;}
+
+const cases = [
+  {id:"c01",name:"object detection MP4→MP4",type:"gst-launch",g:{static:"green",build:"na",l1:"green",l2:"grey",judge:"grey"},cost:"$0.041",dur:"11.2s"},
+  {id:"c02",name:"multi-stream detection ×4",type:"gst-launch",g:{static:"green",build:"na",l1:"green",l2:"grey",judge:"grey"},cost:"$0.052",dur:"13.0s"},
+  {id:"c03",name:"camera preview NV12",type:"gst-launch",g:{static:"green",build:"na",l1:"amber",l2:"grey",judge:"grey"},cost:"$0.028",dur:"8.4s"},
+  {id:"c04",name:"gesture recognition C app",type:"c-app",g:{static:"green",build:"green",l1:"green",l2:"grey",judge:"grey"},cost:"$0.067",dur:"41.6s"},
+  {id:"c05",name:"pose estimation C++ app",type:"cpp-app",g:{static:"green",build:"red",l1:"grey",l2:"grey",judge:"grey"},cost:"$0.071",dur:"38.1s"},
+  {id:"c06",name:"audio classification py",type:"python-app",g:{static:"red",build:"grey",l1:"grey",l2:"grey",judge:"grey"},cost:"$0.019",dur:"6.9s"},
+  {id:"c07",name:"segmentation overlay",type:"gst-launch",g:{static:"green",build:"na",l1:"run",l2:"grey",judge:"grey"},cost:"$0.044",dur:"—"},
+];
+const gLabel={static:"static",build:"build",l1:"L1",l2:"L2",judge:"judge"};
+
+const poolTags=["skill:gstreamer","skill:cpp","skill:python","category:ai","category:multimedia","artifact:gst-launch","artifact:c-app","io:camera","io:file-output","io:display"];
+const poolRows=[
+  {t:"Single-stream object detection, MP4 → MP4",tags:["skill:gstreamer","category:ai","artifact:gst-launch","io:file-output"],body:"Create a QIM SDK gst-launch-1.0 command for single-stream object detection from an MP4 file, encoding the result to a file.\n\n## Pipeline Behavior\n- Decode MP4 (HW)\n- YOLOX on NPU\n- Overlay boxes + labels\n- Encode to MP4"},
+  {t:"Camera preview to Wayland display",tags:["skill:python","category:multimedia","io:camera","io:display"],body:"Create a QIM SDK Python app for camera preview.\n\n## Pipeline Behavior\n- Capture default Qualcomm camera\n- Normalize to NV12\n- Render to Wayland display"},
+  {t:"4-stream detection, composited",tags:["skill:gstreamer","category:ai","artifact:gst-launch"],body:"Create a 4-stream object detection pipeline composited into a 2×2 grid, each stream running YOLOX on the NPU."},
+  {t:"Gesture recognition native C app",tags:["skill:gstreamer","category:ai","artifact:c-app","io:camera"],body:"Generate a GStreamer C sample app for hand-gesture recognition from the camera, overlaying the detected gesture label."},
+];
+
+/* ---------- render ---------- */
+function el(h){const d=document.createElement("div");d.innerHTML=h;return d.firstElementChild;}
+function renderRuns(){
+  const tb=document.getElementById("runsTbody");tb.innerHTML="";
+  runs.forEach(r=>{
+    const g=`<div class="gates">
+      <span class="gate"><span class="dot ${r.gates.static==='run'?'run':r.gates.static}"></span>static</span>
+      <span class="gate"><span class="dot ${r.gates.l1==='run'?'run':r.gates.l1}"></span>L1</span></div>`;
+    tb.appendChild(el(`<tr class="click" onclick="openRun(${r.id})">
+      <td><span class="dot ${stDot[r.state]}"></span></td>
+      <td><b>#${r.id}</b></td>
+      <td>${trg(r.trigger)}</td>
+      <td class="mono sm">${r.skill} @ ${r.commit}</td>
+      <td>${r.suite}</td>
+      <td>${g}</td>
+      <td class="mono sm">${r.cost}</td>
+      <td class="mono sm">${r.dur}</td>
+      <td><span class="pill ${stPill[r.state][0]}">${stPill[r.state][1]}</span></td>
+    </tr>`));
+  });
+}
+function gcell(s){
+  if(s==="na")return '<span class="muted">—</span>';
+  if(s==="run")return '<span class="spin"></span>';
+  const label={green:"✓",red:"✗",grey:"skip",amber:"~"}[s]||"";
+  return `<span class="dot ${s}"></span> <span class="muted" style="font-size:11px">${label}</span>`;
+}
+function renderCases(){
+  const tb=document.getElementById("casesTbody");tb.innerHTML="";
+  cases.forEach(c=>{
+    tb.appendChild(el(`<tr class="click" onclick="openCase('${c.id}')">
+      <td><span class="dot ${c.g.static==='red'?'red':(c.g.l1==='run'?'run':'green')}"></span></td>
+      <td><b>${c.id}</b> · ${c.name}</td>
+      <td><span class="pill grey">${c.type}</span></td>
+      <td>${gcell(c.g.static)}</td><td>${gcell(c.g.build)}</td><td>${gcell(c.g.l1)}</td>
+      <td>${gcell(c.g.l2)}</td><td>${gcell(c.g.judge)}</td>
+      <td class="mono sm">${c.cost}</td><td class="mono sm">${c.dur}</td>
+    </tr>`));
+  });
+}
+function renderPool(){
+  const tf=document.getElementById("poolTags");tf.innerHTML="";
+  poolTags.forEach(t=>tf.appendChild(el(`<span class="tag" onclick="this.classList.toggle('on')">${t}</span>`)));
+  const tb=document.getElementById("poolTbody");tb.innerHTML="";
+  poolRows.forEach((p,i)=>{
+    tb.appendChild(el(`<tr>
+      <td><input type="checkbox" style="width:auto"></td>
+      <td>${p.t}<div class="expand" onclick="document.getElementById('pv${i}').classList.toggle('show')">▸ preview</div><div class="preview" id="pv${i}">${p.body}</div></td>
+      <td>${p.tags.map(x=>`<span class="pill grey">${x}</span>`).join(" ")}</td>
+      <td><a href="#">add</a></td>
+    </tr>`));
+  });
+}
+
+/* ---------- case detail ---------- */
+const traj=`{"type":"system","subtype":"init","session_id":"ses_7f3a..","model":"claude-sonnet-5","cwd":"runs/1042/cases/c01"}
+{"type":"assistant","text":"Reading the skill rules and plugin catalog…"}
+{"type":"tool_use","name":"Read","input":{"file":"references/generation-rules.md"}}
+{"type":"tool_use","name":"Read","input":{"file":"references/plugin-catalog.md"}}
+{"type":"tool_use","name":"Bash","input":{"cmd":"python references/rank_examples.py 'object detection mp4'"}}
+{"type":"assistant","text":"Closest example: gst-launch/ai/01_obj_detect. Adapting it."}
+{"type":"tool_use","name":"Write","input":{"file":"artifacts/pipeline.sh"}}
+{"type":"tool_use","name":"Write","input":{"file":"artifacts/README.md"}}
+{"type":"tool_use","name":"Bash","input":{"cmd":"bash references/verify-gst-launch.sh artifacts/pipeline.sh"}}
+{"type":"assistant","text":"Verifier passed. Pipeline uses only catalog plugins."}
+{"type":"result","subtype":"success","duration_ms":11240,"duration_api_ms":9880,"num_turns":7,"total_cost_usd":0.041}`;
+
+const telemetry={
+  "case_id":"c01","status":"ok","session_id":"ses_7f3a9c21",
+  "wall_clock_ms":"11,642","duration_ms":"11,240","duration_api_ms":"9,880",
+  "num_turns":"7","stop_reason":"end_turn","service_tier":"standard",
+  "input_tokens":"8,420","output_tokens":"3,112",
+  "cache_creation_input_tokens":"41,900","cache_read_input_tokens":"372,540",
+  "modelUsage":"claude-sonnet-5 → in 8.4k / out 3.1k / cache 372k",
+  "total_cost_usd":"$0.041","permission_denials":"[] (none)",
+  "skill_files_read":"generation-rules.md, plugin-catalog.md, example-retrieval.md",
+  "trajectory_ref":"artifact://runs/1042/cases/c01/stream.ndjson",
+  "sdk_result":"{ …raw result event stored whole… }"
+};
+const gateDetail=[
+  {g:"static",s:"green",d:"structure ✓ · hallucination 0.0 · fidelity 3/3"},
+  {g:"build",s:"na",d:"not a C/C++ case — no build"},
+  {g:"L1 plays",s:"green",d:"reached PLAYING · 0 error lines · output.mp4 pulled (2.1 MB)"},
+  {g:"L2 correct",s:"grey",d:"skip — not enabled on this run"},
+  {g:"judge",s:"grey",d:"skip — judge disabled"},
+];
+function openCase(id){
+  const c=cases.find(x=>x.id===id)||cases[0];
+  document.getElementById("cdTitle").textContent=`Case ${c.id} · ${c.name}`;
+  document.getElementById("cdMeta").textContent=`run #1042 · ${c.type} · workdir runs/1042/cases/${c.id}/`;
+  document.getElementById("cdPrompt").textContent="Create a QIM SDK gst-launch-1.0 command for single-stream object detection from an MP4 file, encoding the result to a file.\n\n## Configuration\n- Model: yolox_w8a8.tflite\n- Backend: TFLite external delegate, HTP/NPU\n- Output: encode to MP4";
+  document.getElementById("cdTraj").textContent=traj;
+  const g=document.getElementById("cdGates");g.innerHTML="";
+  gateDetail.forEach(x=>g.appendChild(el(`<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)">
+    <span class="dot ${x.s}"></span><b style="width:80px">${x.g}</b><span class="muted" style="font-size:12px">${x.d}</span></div>`)));
+  const t=document.getElementById("cdTelemetry");t.innerHTML="";
+  Object.entries(telemetry).forEach(([k,v])=>{t.appendChild(el(`<div class="k">${k}</div>`));t.appendChild(el(`<div class="v">${v}</div>`));});
+  go("casedetail");
+}
+document.querySelectorAll("#cdTabs button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("#cdTabs button").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+  document.querySelectorAll(".ctab").forEach(x=>x.style.display="none");
+  document.getElementById("ctab-"+b.dataset.ctab).style.display="block";
+});
+
+function openRun(id){
+  document.getElementById("rdTitle").textContent="Run #"+id;
+  document.getElementById("rdMeta").textContent="skill:gstreamer @ 8912549 · suite comprehensive v4 · model claude-sonnet-5 / low · trigger: portal (user:gaurmeht)";
+  renderCases();go("rundetail");
+}
+
+/* ---------- nav ---------- */
+const titles={runs:"Runs",rundetail:"Run detail",casedetail:"Case detail",newrun:"New Run",pool:"Prompt Pool",suites:"Test Suites",devices:"Device Hub",review:"Review Queue"};
+function go(id){
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+  document.getElementById("crumb").textContent=titles[id]||"";
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.nav===id));
+  window.scrollTo(0,0);
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.nav));
+
+renderRuns();renderPool();
+</script>
+</body>
+</html>

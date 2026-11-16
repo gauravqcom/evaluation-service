@@ -1,0 +1,16 @@
+# runtime / regenerable state — not source, don't commit
+cache/
+runs/
+uploads/
+data/
+**/__pycache__/
+*.pyc
+
+# secrets (backend/.gitignore also covers this; kept here too for clarity at a glance)
+backend/.env
+
+# nested git repo — imsdk-skills manages its own history/remote separately
+imsdk-skills/
+
+# local Claude Code tool config — machine-specific, not project source
+.claude/

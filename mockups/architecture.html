@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIMSDK Eval Service — Architecture Map</title>
+<style>
+  :root{
+    --bg:#0d1117;--panel:#161b22;--panel2:#1c2128;--line:#30363d;--text:#e6edf3;--muted:#8b949e;
+    --accent:#2f81f7;--green:#3fb950;--red:#f85149;--amber:#d29922;--purple:#bc8cff;--cyan:#39c5cf;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden;}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+  a{color:var(--accent);}
+  .top{display:flex;align-items:center;gap:12px;padding:11px 20px;border-bottom:1px solid var(--line);background:#010409;}
+  .top .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--purple));display:grid;place-items:center;font-weight:800;color:#fff;}
+  .top b{font-size:15px;} .top .sub{color:var(--muted);font-size:12px;}
+  .spacer{flex:1;}
+  .top a.btn,.top button.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    padding:6px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none;font-size:13px;}
+
+  .layout{display:flex;height:calc(100vh - 53px);}
+  .stagewrap{flex:1;position:relative;overflow:hidden;background:
+    radial-gradient(circle at 32% 24%,#121a26,transparent 60%),var(--bg);}
+  #svg1{position:absolute;inset:0;width:100%;height:100%;}
+  #nodes{position:absolute;inset:0;}
+
+  .side{width:330px;flex-shrink:0;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;}
+  .side .hd{padding:14px 18px;border-bottom:1px solid var(--line);}
+  .side .hd .crumb{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;}
+  .side .hd h2{margin:4px 0 0;font-size:18px;}
+  .side .hd .sig{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--cyan);margin-top:4px;word-break:break-word;}
+  .side .body{padding:14px 18px;overflow:auto;flex:1;}
+  .side .body p{color:#c9d1d9;margin:0 0 6px;}
+  .side .sechd{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:16px 0 6px;}
+  .side .sechd:first-child{margin-top:0;}
+  .side ul{margin:0;padding-left:16px;} .side li{margin:4px 0;color:#c9d1d9;}
+  .side .mono-li li{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#cfe3ff;}
+  .side .statusline{display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#c9d1d9;}
+  .side .foot{padding:12px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;}
+
+  /* status dot */
+  .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;margin-top:5px;}
+  .dot.live{background:var(--green);} .dot.partial{background:var(--amber);} .dot.stub{background:var(--muted);}
+
+  /* module list (level 1 side) */
+  .mlist{display:flex;flex-direction:column;gap:3px;}
+  .mgroup{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:12px 0 3px;}
+  .mgroup:first-child{margin-top:0;}
+  .mitem{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid transparent;border-radius:7px;cursor:pointer;}
+  .mitem:hover{background:var(--panel2);border-color:var(--line);}
+  .mitem .nm{font-weight:600;font-size:13px;} .mitem .rl{color:var(--muted);font-size:11px;margin-left:auto;}
+
+  /* level-1 node boxes */
+  .node{position:absolute;transform:translate(-50%,-50%);background:var(--panel2);border:1px solid var(--line);
+    border-radius:10px;padding:8px 12px;min-width:104px;text-align:center;cursor:pointer;transition:.2s;z-index:2;}
+  .node .t{font-size:12.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;}
+  .node .s{font-size:10px;color:var(--muted);margin-top:1px;}
+  .node:hover{border-color:var(--accent);transform:translate(-50%,-50%) scale(1.05);}
+  .node.sel{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,129,247,.25);}
+  .node.stub{border-style:dashed;}
+  .node .ndot{width:7px;height:7px;border-radius:50%;}
+  .node .pill{position:absolute;top:-8px;right:-8px;background:var(--panel);border:1px solid var(--line);color:var(--muted);font-size:9px;font-weight:700;border-radius:999px;padding:1px 6px;}
+
+  svg .edge{stroke:var(--line);stroke-width:2;fill:none;}
+  svg .edge.dash{stroke-dasharray:6 5;}
+  svg .elabel{font-size:10px;fill:var(--muted);}
+  svg .elabel-bg{fill:var(--bg);}
+
+  .legend{position:absolute;left:16px;bottom:14px;font-size:11px;color:var(--muted);background:rgba(1,4,9,.72);
+    border:1px solid var(--line);border-radius:8px;padding:9px 12px;z-index:3;line-height:1.9;}
+  .legend b{color:var(--text);}
+  .legend .k{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:5px;}
+  .legend .kd{display:inline-block;width:18px;border-top:2px dashed var(--muted);vertical-align:middle;margin-right:5px;}
+
+  .hint{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--muted);
+    background:rgba(1,4,9,.6);border:1px solid var(--line);border-radius:999px;padding:5px 14px;z-index:3;}
+
+  /* level-2 */
+  .l2bar{display:none;align-items:center;gap:12px;padding:9px 18px;border-bottom:1px solid var(--line);background:#010409;}
+  .l2bar.show{display:flex;}
+  .l2bar button{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:5px 12px;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;}
+  .l2bar .crumb{color:var(--muted);font-size:13px;} .l2bar .crumb b{color:var(--text);}
+  #svg2{position:absolute;inset:0;width:100%;height:100%;display:none;}
+  #svg2.show{display:block;}
+  svg .bound{fill:rgba(47,129,247,.04);stroke:var(--accent);stroke-width:1.5;stroke-dasharray:3 4;}
+  svg .btitle{fill:var(--text);font-size:15px;font-weight:700;}
+  svg .bsig{fill:var(--cyan);font-family:ui-monospace,Consolas,monospace;font-size:12px;}
+  svg .port{fill:var(--muted);font-size:11px;}
+  svg .portk{fill:var(--purple);font-size:10px;font-weight:700;}
+  svg .part{fill:var(--panel2);stroke:var(--line);stroke-width:1.5;}
+  svg .part.stub{stroke-dasharray:5 4;}
+  svg .part.hi{stroke:var(--amber);}
+  svg .pt{fill:var(--text);font-size:12.5px;font-weight:600;}
+  svg .ps{fill:var(--muted);font-size:10.5px;}
+  svg .iwire{stroke:var(--muted);stroke-width:1.6;fill:none;}
+  svg .iwire.dash{stroke-dasharray:5 4;}
+  svg .iwlabel{fill:var(--muted);font-size:9.5px;}
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="logo">Q</div>
+    <div><b>QIMSDK Eval Service</b> <span class="sub">— architecture map</span></div>
+    <div class="spacer"></div>
+    <span class="sub" id="topHint">click a module to open it</span>
+    <a class="btn" href="walkthrough.html">↗ Walkthrough</a>
+    <a class="btn" href="dashboard.html">↗ Dashboard</a>
+  </div>
+
+  <div class="l2bar" id="l2bar">
+    <button id="backBtn">← Back to map</button>
+    <div class="crumb">Architecture <span id="crumbRole"></span> ▸ <b id="crumbName"></b></div>
+  </div>
+
+  <div class="layout">
+    <div class="stagewrap">
+      <svg id="svg1"></svg>
+      <div id="nodes"></div>
+      <svg id="svg2"></svg>
+
+      <div class="hint" id="l1hint">Modules are blocks · edges are the interface/contract that crosses them · click to look inside</div>
+      <div class="legend" id="legend">
+        <div><span class="k" style="background:var(--green)"></span><b>Live now</b> (Stage 0)</div>
+        <div><span class="k" style="background:var(--amber)"></span><b>Partially live</b> — Stage 0 subset</div>
+        <div><span class="kd"></span><b>Designed, stubbed</b> — later stage</div>
+      </div>
+    </div>
+
+    <div class="side" id="side"></div>
+  </div>
+
+<script>
+/* ========================================================================
+   MODULE DATA — level 1 position + status, level 2 internals + side panel
+   ======================================================================== */
+const MODS = {
+  trigger:{
+    x:70,y:320, t:"TriggerAdapter", s:"front doors", role:"Front door", status:"partial",
+    sig:"build() → RunRequest",
+    resp:"Translate any front door into one identical RunRequest; the orchestrator never learns which one fired.",
+    iface:["PortalAdapter: POST /runs → RunRequest","PRWebhookAdapter: GitHub event → RunRequest (Stage 7)"],
+    deps:["Dataset/Suite (to resolve suite names)"],
+    statusText:"Portal live (Stage 0); PR webhook designed, stubbed (Stage 7).",
+    io_in:["front doors: portal · PR"], io_out:["RunRequest → Orchestrator"],
+    parts:[
+      {id:"portal",x:175,y:185,t:"PortalAdapter",s:"POST /runs"},
+      {id:"pr",x:175,y:360,t:"PRWebhookAdapter",s:"GitHub event",stub:true},
+      {id:"builder",x:430,y:270,t:"RunRequestBuilder",s:"normalize + defaults"},
+      {id:"validate",x:685,y:270,t:"SchemaValidator",s:"reject bad input"},
+    ],
+    wires:[["portal","builder"],["pr","builder","",{dash:true}],["builder","validate"]],
+  },
+  orch:{
+    x:235,y:320, t:"Orchestrator", s:"control plane", role:"Control plane", status:"live",
+    sig:"submit(RunRequest) → run_id",
+    resp:"Deterministically drive each case through the pipeline. Contains no LLM — orchestration is a known DAG.",
+    iface:["submit(RunRequest) → run_id","drive(case) across the gates","snapshot config for reproducibility"],
+    deps:["Provisioner · Dataset · JobQueue · Grader","BuildWorkspace · DeviceRunner · Repository"],
+    statusText:"Live (Stage 0) — the deterministic backbone.",
+    io_in:["RunRequest"], io_out:["jobs → JobQueue","grade → Grader","rows → Repository"],
+    parts:[
+      {id:"resolver",x:175,y:185,t:"RequestResolver",s:"suite→tests, config"},
+      {id:"factory",x:175,y:360,t:"RunFactory",s:"Run + Case rows"},
+      {id:"builddec",x:420,y:185,t:"BuildDecider",s:"any needs_build?"},
+      {id:"driver",x:420,y:360,t:"PipelineDriver",s:"per-case state machine"},
+      {id:"snap",x:665,y:185,t:"ConfigSnapshotter",s:"freeze for repro"},
+    ],
+    wires:[["resolver","builddec"],["resolver","factory"],["resolver","snap"],["factory","driver"],["builddec","driver"]],
+  },
+  prov:{
+    x:420,y:120, t:"SkillVersion Provisioner", s:"pin commit", role:"Resources", status:"live",
+    sig:"provision({repo,commit,select[]}) → skill_set_path",
+    resp:"Produce an immutable, pinned-by-commit skill set — folders intact, with their references/*.sh.",
+    iface:["provision(...) → read-only skill_set_path","cache lookup keyed by commit"],
+    deps:["ArtifactStore / local cache"],
+    statusText:"Live (Stage 0). Immutability is what makes two runs comparable.",
+    io_in:["{repo, commit, select[]}"], io_out:["immutable skill_set_path"],
+    parts:[
+      {id:"cloner",x:175,y:270,t:"RepoCloner",s:"git fetch @commit"},
+      {id:"verifier",x:375,y:270,t:"CommitVerifier",s:"assert SHA"},
+      {id:"cache",x:575,y:270,t:"SkillSetCache",s:"keyed by commit"},
+      {id:"exposer",x:760,y:270,t:"FolderExposer",s:"read-only + refs"},
+    ],
+    wires:[["cloner","verifier"],["verifier","cache"],["cache","exposer"]],
+  },
+  data:{
+    x:420,y:228, t:"Dataset / Suite", s:"frozen list", role:"Resources", status:"partial",
+    sig:"resolve(tier | suite_id) → Test[]",
+    resp:"Own the common pool of ~600 tests and resolve a tier/suite into a frozen list for the run.",
+    iface:["resolve(tier|suite_id) → Test[]","freeze membership at suite_version"],
+    deps:["Repository"],
+    statusText:"Pool live; CRUD + live-filter UI is Stage 1.",
+    io_in:["tier / suite_id"], io_out:["frozen test list"],
+    parts:[
+      {id:"pool",x:175,y:185,t:"PoolStore",s:"~600 tests"},
+      {id:"tags",x:175,y:360,t:"TagIndex",s:"many-to-many"},
+      {id:"sresolver",x:430,y:270,t:"SuiteResolver",s:"tier → suite"},
+      {id:"freezer",x:685,y:270,t:"SnapshotFreezer",s:"pin suite_version"},
+    ],
+    wires:[["pool","sresolver"],["tags","sresolver"],["sresolver","freezer"]],
+  },
+  queue:{
+    x:420,y:338, t:"JobQueue", s:"cap 10", role:"Execution", status:"live",
+    sig:"enqueue(job) · drain()",
+    resp:"Run at most 10 generation sessions at once — the Claude API throttles beyond that.",
+    iface:["enqueue(job)","drain() → results","cap enforced regardless of request"],
+    deps:["GenerationWorker"],
+    statusText:"In-process pool (Stage 0); broker (arq/Redis) later if ever needed (D7).",
+    io_in:["generation job"], io_out:["≤10 concurrent → GenerationWorker"],
+    parts:[
+      {id:"enq",x:175,y:270,t:"Enqueuer",s:"one job / case"},
+      {id:"limiter",x:400,y:270,t:"ConcurrencyLimiter",s:"cap = 10",hi:true},
+      {id:"poolw",x:620,y:270,t:"WorkerPool",s:"async / thread"},
+      {id:"retry",x:620,y:400,t:"RetryPolicy",s:"rate-limit backoff"},
+    ],
+    wires:[["enq","limiter"],["limiter","poolw"],["poolw","retry","",{dash:true}]],
+  },
+  worker:{
+    x:610,y:338, t:"GenerationWorker", s:"≤10 sessions", role:"Execution", status:"live",
+    sig:"run(job) → GenerationResult",
+    resp:"Run one headless Claude Agent SDK session and capture everything it emits — store it all, strip later.",
+    iface:["run(job) → GenerationResult","write artifact bundle + trajectory","capture full telemetry + raw sdk_result"],
+    deps:["Provisioner output (skill set)","ArtifactStore"],
+    statusText:"Local subprocess (Stage 0); Docker-per-case later (D12).",
+    io_in:["job {case, skill_set, prompt, model, effort}"], io_out:["GenerationResult + bundle + telemetry"],
+    parts:[
+      {id:"loader",x:175,y:185,t:"SkillLoader",s:"mount pinned skill"},
+      {id:"spawn",x:410,y:185,t:"SessionSpawner",s:"headless claude -p"},
+      {id:"parser",x:645,y:185,t:"StreamParser",s:"read result event"},
+      {id:"tele",x:645,y:360,t:"TelemetryCapture",s:"capture-all + raw blob"},
+      {id:"writer",x:410,y:360,t:"ArtifactWriter",s:"bundle out"},
+    ],
+    wires:[["loader","spawn"],["spawn","parser"],["parser","tele"],["spawn","writer"]],
+  },
+  grader:{
+    x:610,y:200, t:"Grader", s:"static→L1→L2→judge", role:"Grading", status:"partial",
+    sig:"grade(GradingContext) → GateResult[]",
+    resp:"Run ordered, uniform gates. Every gate returns pass/fail/skip/incomplete; a fail short-circuits the rest to skip.",
+    iface:["grade(ctx) → GateResult[]","each gate → pass / fail / skip / incomplete","gates are pluggable + reorderable"],
+    deps:["ArtifactStore","DeviceRunner (L1/L2)","BuildWorkspace"],
+    statusText:"Static gate live; L1/L2/judge designed, stubbed (Stages 2/4/6).",
+    io_in:["GradingContext {artifacts, device result?, trajectory?}"], io_out:["uniform GateResult[]"],
+    pw:128,
+    parts:[
+      {id:"runner",x:150,y:260,t:"GateRunner",s:"ordered pipeline"},
+      {id:"static",x:300,y:260,t:"StaticGate",s:"structure + halluc."},
+      {id:"l1",x:450,y:260,t:"L1PlaysGate",s:"reached PLAYING?",stub:true},
+      {id:"l2",x:600,y:260,t:"L2CorrectGate",s:"output correct?",stub:true},
+      {id:"judge",x:748,y:260,t:"JudgeGate",s:"separate model",stub:true},
+      {id:"sc",x:450,y:400,t:"ShortCircuiter",s:"fail → skip rest"},
+    ],
+    wires:[["runner","static"],["static","l1","",{dash:true}],["l1","l2","",{dash:true}],
+      ["l2","judge","",{dash:true}],["static","sc","fail",{dash:true}],["sc","judge","skip rest",{dash:true}]],
+  },
+  art:{
+    x:610,y:500, t:"ArtifactStore", s:"+ telemetry", role:"Storage", status:"live",
+    sig:"put(bytes) → ref · get(ref)",
+    resp:"Hold heavy immutable bytes (artifacts, trajectories, device output, telemetry); hand back pointers the DB stores.",
+    iface:["put(bytes) → artifact:// ref","get(ref) → bytes","write bundle manifest + telemetry"],
+    deps:["— (leaf store)"],
+    statusText:"Local filesystem (Stage 0); object storage later.",
+    io_in:["bytes from sessions / device"], io_out:["artifact:// refs"],
+    parts:[
+      {id:"blobs",x:175,y:185,t:"CAS blobs",s:"hash → bytes"},
+      {id:"manifest",x:175,y:360,t:"ManifestWriter",s:"bundle manifest"},
+      {id:"telstore",x:430,y:270,t:"TelemetryStore",s:"ndjson + raw blob"},
+      {id:"index",x:685,y:270,t:"PointerIndex",s:"refs for DB"},
+    ],
+    wires:[["blobs","index"],["manifest","index"],["telstore","index"]],
+  },
+  build:{
+    x:782,y:462, t:"BuildWorkspace", s:"provision ×1 · build", role:"Build / Device", status:"stub",
+    sig:"provision() · build(workspace, bundle) → BuiltBinary",
+    resp:"Provision the SDK/toolchain once per run, then compile each C/C++ case out-of-tree.",
+    iface:["provision() → workspace handle (×1 / run)","build(ws, bundle) → BuiltBinary","failed build → device gates skip"],
+    deps:["ArtifactStore"],
+    statusText:"Designed, stubbed (Stage 3). Build host = Docker / WSL / remote is a provider choice (OQ2).",
+    io_in:["{sdk_version, builder_kind} / {workspace, bundle}"], io_out:["workspace handle / BuiltBinary"],
+    parts:[
+      {id:"prov1",x:175,y:270,t:"WorkspaceProvisioner",s:"once per run",stub:true},
+      {id:"tool",x:400,y:270,t:"ToolchainInstaller",s:"SDK + sysroot",stub:true},
+      {id:"bld",x:600,y:270,t:"PerCaseBuilder",s:"out-of-tree compile",stub:true},
+      {id:"blog",x:770,y:270,t:"BuildLogWriter",s:"build.log",stub:true},
+    ],
+    wires:[["prov1","tool"],["tool","bld"],["bld","blog"]],
+  },
+  hub:{
+    x:918,y:462, t:"DeviceRunner", s:"Device Hub · REST", role:"Build / Device", status:"stub",
+    sig:"REST: /leases /run /state /files → DeviceRunResult",
+    resp:"Reach real devices through one REST surface; keep SSH/paramiko entirely internal.",
+    iface:["POST /leases → lease","POST /run → exec + read state","GET /state /files → L1 + output","SSH internal only"],
+    deps:["physical devices"],
+    statusText:"NullDeviceRunner now (→ skip); HubDeviceRunner (Stage 2); failover + notify (Stage 8).",
+    io_in:["REST calls from Grader / Build"], io_out:["DeviceRunResult"],
+    parts:[
+      {id:"registry",x:160,y:185,t:"Registry",s:"device descriptors",stub:true},
+      {id:"health",x:160,y:360,t:"HealthMonitor",s:"healthy / recovering",stub:true},
+      {id:"lease",x:360,y:270,t:"LeaseManager",s:"exclusive + heartbeat",stub:true},
+      {id:"deploy",x:560,y:185,t:"Deployer",s:"push script/binary",stub:true},
+      {id:"run",x:755,y:185,t:"Runner",s:"exec + read state",stub:true},
+      {id:"collect",x:560,y:360,t:"Collector",s:"logs + output",stub:true},
+      {id:"ssh",x:755,y:360,t:"SSH (internal)",s:"never crosses API",stub:true,hi:true},
+    ],
+    wires:[["registry","lease"],["health","lease"],["lease","deploy"],["deploy","run"],
+      ["run","collect"],["deploy","ssh","",{dash:true}],["run","ssh","",{dash:true}],["collect","ssh","",{dash:true}]],
+  },
+  repo:{
+    x:235,y:500, t:"Repository", s:"SQLite→Postgres", role:"Storage", status:"live",
+    sig:"SQLAlchemy DAOs (SQLite → Postgres)",
+    resp:"Persist run metadata behind a seam that makes Postgres a later swap. State lives here, not in memory.",
+    iface:["RunDao / CaseDao / ResultDao","queries for dashboard + reporting","migrations SQLite → Postgres"],
+    deps:["— (SQLite file)"],
+    statusText:"SQLite via SQLAlchemy (Stage 0); Postgres behind the same seam (D11).",
+    io_in:["Run / Case / Result entities"], io_out:["queries"],
+    parts:[
+      {id:"run",x:230,y:185,t:"RunDao",s:"run rows"},
+      {id:"case",x:445,y:185,t:"CaseDao",s:"case rows"},
+      {id:"result",x:655,y:185,t:"ResultDao",s:"gate results"},
+      {id:"mig",x:445,y:360,t:"Migrations",s:"SQLite → Postgres"},
+    ],
+    wires:[["run","case"],["case","result"],["case","mig","",{dash:true}]],
+  },
+  report:{
+    x:820,y:200, t:"Results / Reporting", s:"roll-up", role:"Output", status:"live",
+    sig:"report(run_id) → RunReport + exit_code",
+    resp:"Roll per-case results into a run report of pointers, and emit the merge-signal exit code.",
+    iface:["report(run_id) → RunReport","aggregate cost / timing / tokens","render HTML / JSON / PR-comment","exit code = PR merge signal"],
+    deps:["Repository","ArtifactStore (refs)"],
+    statusText:"Live (basic) in Stage 0; richer breakdowns later.",
+    io_in:["results + artifact refs"], io_out:["RunReport + exit code"],
+    pw:128,
+    parts:[
+      {id:"rollup",x:150,y:270,t:"RollupAggregator",s:"per-case → run"},
+      {id:"gatesum",x:345,y:185,t:"GateSummarizer",s:"pass-rate / gate"},
+      {id:"agg",x:345,y:360,t:"Cost/Time/Token",s:"from telemetry"},
+      {id:"render",x:565,y:270,t:"Renderers",s:"HTML/JSON/PR"},
+      {id:"exit",x:748,y:270,t:"ExitCodePolicy",s:"merge signal"},
+    ],
+    wires:[["rollup","gatesum"],["rollup","agg"],["gatesum","render"],["agg","render"],["render","exit"]],
+  },
+  dash:{
+    x:820,y:80, t:"Dashboard + API", s:"live status", role:"Output", status:"live",
+    sig:"SSE stream + REST API",
+    resp:"Show runs GitHub-Actions/Jenkins-style and host the New Run submission portal.",
+    iface:["runs list + per-case gate circles","live SSE / WebSocket status","New Run form → POST /runs","L2 review queue"],
+    deps:["Reporting","Repository","TriggerAdapter"],
+    statusText:"Live (basic) in Stage 0.",
+    io_in:["SSE stream + REST"], io_out:["screens; New Run → TriggerAdapter"],
+    parts:[
+      {id:"api",x:175,y:185,t:"REST API",s:"/runs, /cases"},
+      {id:"sse",x:175,y:360,t:"SSE / WebSocket",s:"live status"},
+      {id:"views",x:430,y:185,t:"Runs / Drilldown",s:"gate circles"},
+      {id:"review",x:430,y:360,t:"ReviewQueue",s:"L2 human"},
+      {id:"form",x:685,y:270,t:"NewRunForm",s:"the portal"},
+    ],
+    wires:[["api","views"],["sse","views"],["review","api"],["form","api"]],
+  },
+};
+
+/* level-1 edges: [from, to, label, opt{dash,dot,arc}] */
+const EDGES = [
+  ["trigger","orch","RunRequest"],
+  ["orch","prov","provision(commit)"],
+  ["orch","data","resolve(tier)"],
+  ["orch","queue","enqueue(job)"],
+  ["orch","repo","Run/Case rows"],
+  ["queue","worker","≤10 live"],
+  ["worker","grader","GradingContext"],
+  ["worker","art","bundle + telemetry"],
+  ["grader","report","GateResult[]"],
+  ["report","dash","RunReport"],
+  ["grader","build","build(case)",{dash:true}],
+  ["build","hub","BuiltBinary",{dash:true}],
+  ["hub","grader","DeviceRunResult",{dash:true}],
+  ["dash","trigger","New Run → POST /runs",{dash:true,arc:true}],
+];
+
+/* role groups for the level-1 side list */
+const GROUPS = [
+  ["Front door",["trigger"]],
+  ["Control plane",["orch"]],
+  ["Resources",["prov","data"]],
+  ["Execution",["queue","worker"]],
+  ["Grading",["grader"]],
+  ["Build / Device",["build","hub"]],
+  ["Storage",["art","repo"]],
+  ["Output",["report","dash"]],
+];
+
+/* ========================================================================
+   LEVEL 1 — module map
+   ======================================================================== */
+const VW=1000, VH=620;
+const svg1=document.getElementById("svg1");
+const nodesEl=document.getElementById("nodes");
+svg1.setAttribute("viewBox",`0 0 ${VW} ${VH}`);
+svg1.setAttribute("preserveAspectRatio","xMidYMid meet");
+const SVGNS="http://www.w3.org/2000/svg";
+
+function mk(tag,attrs){const e=document.createElementNS(SVGNS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);return e;}
+
+function edgePath(a,b,opt){
+  const p1=MODS[a], p2=MODS[b];
+  if(opt&&opt.arc){ // arch over the top
+    return `M ${p1.x} ${p1.y} C ${p1.x} 24, ${p2.x} 24, ${p2.x} ${p2.y}`;
+  }
+  const dx=p2.x-p1.x, dy=p2.y-p1.y;
+  if(Math.abs(dx)>=Math.abs(dy)){
+    const mx=(p1.x+p2.x)/2;
+    return `M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`;
+  }else{
+    const my=(p1.y+p2.y)/2;
+    return `M ${p1.x} ${p1.y} C ${p1.x} ${my}, ${p2.x} ${my}, ${p2.x} ${p2.y}`;
+  }
+}
+function labelPos(a,b,opt){
+  const p1=MODS[a], p2=MODS[b];
+  if(opt&&opt.arc) return {x:(p1.x+p2.x)/2, y:30};
+  return {x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2};
+}
+
+function renderL1(){
+  svg1.innerHTML="";
+  EDGES.forEach(([a,b,label,opt])=>{
+    svg1.appendChild(mk("path",{d:edgePath(a,b,opt),class:"edge"+(opt&&opt.dash?" dash":"")}));
+  });
+  // edge labels (bg rect + text), drawn after paths
+  EDGES.forEach(([a,b,label,opt])=>{
+    if(!label)return;
+    const pos=labelPos(a,b,opt);
+    const w=label.length*5.4+8;
+    svg1.appendChild(mk("rect",{x:pos.x-w/2,y:pos.y-8,width:w,height:15,rx:3,class:"elabel-bg"}));
+    const t=mk("text",{x:pos.x,y:pos.y+3.5,"text-anchor":"middle",class:"elabel"});
+    t.textContent=label; svg1.appendChild(t);
+  });
+
+  nodesEl.innerHTML="";
+  Object.entries(MODS).forEach(([id,m])=>{
+    const d=document.createElement("div");
+    d.className="node"+(m.status==="stub"?" stub":"");
+    d.style.left=(m.x/VW*100)+"%";
+    d.style.top=(m.y/VH*100)+"%";
+    d.id="n-"+id;
+    d.innerHTML=`<div class="t"><span class="ndot dot ${m.status}"></span>${m.t}</div>
+      <div class="s">${m.s}</div><div class="pill">zoom</div>`;
+    d.onclick=()=>openModule(id);
+    nodesEl.appendChild(d);
+  });
+}
+
+/* ========================================================================
+   SIDE PANEL
+   ======================================================================== */
+const side=document.getElementById("side");
+function statusWord(k){return k==="live"?"Live now":k==="partial"?"Partially live":"Designed, stubbed";}
+
+function renderOverviewSide(){
+  let html=`<div class="hd"><div class="crumb">Overview</div><h2>13 modules, one keystone</h2></div>
+    <div class="body">
+    <p>Each block is a <b>module</b> (a seam in the design). Edges are the <b>contract</b> that crosses between them. Click any block — on the map or in this list — to zoom inside and see its parts, interface, and status.</p>
+    <p style="color:var(--muted);font-size:12.5px">Dashed edges cross a boundary that is designed but still stubbed in Stage 0 (build · device · the PR trigger).</p>
+    <div class="mlist">`;
+  GROUPS.forEach(([g,ids])=>{
+    html+=`<div class="mgroup">${g}</div>`;
+    ids.forEach(id=>{
+      const m=MODS[id];
+      html+=`<div class="mitem" onclick="openModule('${id}')">
+        <span class="dot ${m.status}" style="margin-top:0"></span>
+        <span class="nm">${m.t.replace(/ /g," ")}</span><span class="rl">${statusWord(m.status)}</span></div>`;
+    });
+  });
+  html+=`</div></div>
+    <div class="foot">Stage 0 = generate + static-grade + persist + show. Everything else is seamed and shown here for the full picture.</div>`;
+  side.innerHTML=html;
+}
+
+function renderModuleSide(id){
+  const m=MODS[id];
+  side.innerHTML=`<div class="hd">
+      <div class="crumb">${m.role}</div><h2>${m.t.replace(/ /g," ")}</h2>
+      <div class="sig">${m.sig}</div>
+    </div>
+    <div class="body">
+      <div class="sechd">Responsibility</div><p>${m.resp}</p>
+      <div class="sechd">Public interface</div><ul class="mono-li">${m.iface.map(x=>`<li>${x}</li>`).join("")}</ul>
+      <div class="sechd">Depends on</div><ul>${m.deps.map(x=>`<li>${x}</li>`).join("")}</ul>
+      <div class="sechd">Stage-0 status</div>
+      <div class="statusline"><span class="dot ${m.status}"></span><div><b>${statusWord(m.status)}.</b> ${m.statusText}</div></div>
+    </div>
+    <div class="foot">Esc or “Back to map” returns · click another block to switch</div>`;
+}
+
+/* ========================================================================
+   LEVEL 2 — inside one module
+   ======================================================================== */
+const svg2=document.getElementById("svg2");
+const BVW=900, BVH=520;
+svg2.setAttribute("viewBox",`0 0 ${BVW} ${BVH}`);
+svg2.setAttribute("preserveAspectRatio","xMidYMid meet");
+
+// arrowhead marker
+function ensureDefs(){
+  const defs=mk("defs",{});
+  defs.innerHTML=`<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/></marker>`;
+  svg2.appendChild(defs);
+}
+
+function edgeOf(c,hw,hh,tx,ty){
+  const dx=tx-c.x, dy=ty-c.y;
+  if(dx===0&&dy===0)return {x:c.x,y:c.y};
+  const sx=dx!==0?hw/Math.abs(dx):Infinity;
+  const sy=dy!==0?hh/Math.abs(dy):Infinity;
+  const t=Math.min(sx,sy);
+  return {x:c.x+dx*t, y:c.y+dy*t};
+}
+
+function renderL2(id){
+  const m=MODS[id];
+  svg2.innerHTML="";
+  ensureDefs();
+  const pw=m.pw||150, ph=50, hw=pw/2, hh=ph/2;
+
+  // boundary
+  svg2.appendChild(mk("rect",{x:36,y:70,width:BVW-72,height:BVH-104,rx:16,class:"bound"}));
+  // title + signature
+  const bt=mk("text",{x:52,y:44,class:"btitle"}); bt.textContent=m.t.replace(/ /g," "); svg2.appendChild(bt);
+  const bs=mk("text",{x:52,y:62,class:"bsig"}); bs.textContent=m.sig; svg2.appendChild(bs);
+  // IN / OUT ports
+  const ink=mk("text",{x:52,y:98,class:"portk"}); ink.textContent="IN"; svg2.appendChild(ink);
+  const inp=mk("text",{x:76,y:98,class:"port"}); inp.textContent=m.io_in.join("   ·   "); svg2.appendChild(inp);
+  const outk=mk("text",{x:BVW-52,y:98,class:"portk","text-anchor":"end"}); outk.textContent="OUT"; svg2.appendChild(outk);
+  const outp=mk("text",{x:BVW-82,y:98,class:"port","text-anchor":"end"}); outp.textContent=m.io_out.join("   ·   "); svg2.appendChild(outp);
+
+  const P={}; m.parts.forEach(p=>P[p.id]=p);
+
+  // wires first
+  m.wires.forEach(([a,b,label,opt])=>{
+    const A=P[a],B=P[b];
+    const s=edgeOf(A,hw,hh,B.x,B.y), e=edgeOf(B,hw,hh,A.x,A.y);
+    svg2.appendChild(mk("line",{x1:s.x,y1:s.y,x2:e.x,y2:e.y,class:"iwire"+(opt&&opt.dash?" dash":""),"marker-end":"url(#ah)"}));
+    if(label){
+      const mx=(s.x+e.x)/2, my=(s.y+e.y)/2;
+      svg2.appendChild(mk("rect",{x:mx-label.length*3-3,y:my-8,width:label.length*6+6,height:14,rx:3,fill:"#0d1117"}));
+      const lt=mk("text",{x:mx,y:my+3,"text-anchor":"middle",class:"iwlabel"}); lt.textContent=label; svg2.appendChild(lt);
+    }
+  });
+
+  // part boxes
+  m.parts.forEach(p=>{
+    svg2.appendChild(mk("rect",{x:p.x-hw,y:p.y-hh,width:pw,height:ph,rx:9,
+      class:"part"+(p.stub?" stub":"")+(p.hi?" hi":"")}));
+    const t1=mk("text",{x:p.x,y:p.y-2,"text-anchor":"middle",class:"pt"}); t1.textContent=p.t; svg2.appendChild(t1);
+    const t2=mk("text",{x:p.x,y:p.y+14,"text-anchor":"middle",class:"ps"}); t2.textContent=p.s; svg2.appendChild(t2);
+  });
+}
+
+/* ========================================================================
+   NAVIGATION
+   ======================================================================== */
+const l2bar=document.getElementById("l2bar");
+const l1hint=document.getElementById("l1hint");
+const legend=document.getElementById("legend");
+let current=null;
+
+function openModule(id){
+  current=id;
+  document.querySelectorAll(".node").forEach(n=>n.classList.remove("sel"));
+  const n=document.getElementById("n-"+id); if(n)n.classList.add("sel");
+  // swap stage to level 2
+  svg1.style.display="none"; nodesEl.style.display="none";
+  l1hint.style.display="none"; legend.style.display="none";
+  svg2.classList.add("show");
+  l2bar.classList.add("show");
+  document.getElementById("topHint").textContent="inside a module — Esc to go back";
+  document.getElementById("crumbRole").textContent="▸ "+MODS[id].role;
+  document.getElementById("crumbName").textContent=MODS[id].t.replace(/ /g," ");
+  renderL2(id);
+  renderModuleSide(id);
+}
+function backToMap(){
+  current=null;
+  svg2.classList.remove("show"); svg2.innerHTML="";
+  l2bar.classList.remove("show");
+  svg1.style.display=""; nodesEl.style.display="";
+  l1hint.style.display=""; legend.style.display="";
+  document.querySelectorAll(".node").forEach(n=>n.classList.remove("sel"));
+  document.getElementById("topHint").textContent="click a module to open it";
+  renderOverviewSide();
+}
+document.getElementById("backBtn").onclick=backToMap;
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&current)backToMap(); });
+
+/* boot */
+renderL1();
+renderOverviewSide();
+</script>
+</body>
+</html>

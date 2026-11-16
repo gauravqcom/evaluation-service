@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIMSDK Eval Service — Animated Walkthrough</title>
+<style>
+  :root{
+    --bg:#0d1117;--panel:#161b22;--panel2:#1c2128;--line:#30363d;--text:#e6edf3;--muted:#8b949e;
+    --accent:#2f81f7;--green:#3fb950;--red:#f85149;--amber:#d29922;--purple:#bc8cff;--cyan:#39c5cf;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden;}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+  a{color:var(--accent);}
+  .top{display:flex;align-items:center;gap:12px;padding:11px 20px;border-bottom:1px solid var(--line);background:#010409;}
+  .top .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--purple));display:grid;place-items:center;font-weight:800;color:#fff;}
+  .top b{font-size:15px;} .top .sub{color:var(--muted);font-size:12px;}
+  .spacer{flex:1;}
+  .top a.btn,.top button.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    padding:6px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none;font-size:13px;}
+  .top button.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;}
+
+  .layout{display:flex;height:calc(100vh - 53px);}
+  .stagewrap{flex:1;position:relative;overflow:hidden;background:
+    radial-gradient(circle at 30% 20%,#121a26,transparent 60%),var(--bg);}
+  #stage{position:absolute;inset:0;width:100%;height:100%;}
+  .side{width:340px;flex-shrink:0;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;}
+  .side .hd{padding:14px 18px;border-bottom:1px solid var(--line);}
+  .side .hd .step{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;}
+  .side .hd h2{margin:4px 0 0;font-size:18px;}
+  .side .body{padding:16px 18px;overflow:auto;flex:1;}
+  .side .body p{color:#c9d1d9;}
+  .side .body .what{background:#0d1f38;border:1px solid #1a3a63;border-radius:8px;padding:10px 13px;font-size:13px;color:#cfe3ff;margin-top:12px;}
+  .side .body .tip{color:var(--muted);font-size:12px;margin-top:12px;}
+  .side .foot{padding:12px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;}
+
+  /* node boxes positioned over svg */
+  .node{position:absolute;transform:translate(-50%,-50%);background:var(--panel2);border:1px solid var(--line);
+    border-radius:10px;padding:8px 11px;min-width:94px;text-align:center;cursor:pointer;transition:.25s;z-index:2;}
+  .node .t{font-size:12px;font-weight:600;} .node .s{font-size:10px;color:var(--muted);margin-top:1px;}
+  .node:hover{border-color:var(--accent);}
+  .node.dim{opacity:.32;filter:saturate(.4);}
+  .node.active{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,129,247,.25),0 6px 22px rgba(0,0,0,.5);background:#13233c;transform:translate(-50%,-50%) scale(1.06);}
+  .node.done{border-color:#204d2b;}
+  .node.done .s::after{content:" ✓";color:var(--green);}
+  .node.stub{border-style:dashed;}
+  .node .badge{position:absolute;top:-8px;right:-8px;background:var(--accent);color:#fff;font-size:9px;font-weight:700;border-radius:999px;padding:1px 6px;}
+  .node .zoom{position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);background:var(--line);color:var(--muted);font-size:8px;padding:0 5px;border-radius:5px;opacity:0;transition:.2s;}
+  .node:hover .zoom{opacity:1;}
+
+  .glab{position:absolute;transform:translate(-50%,-50%);font-size:10px;color:var(--muted);background:var(--bg);padding:0 5px;z-index:1;}
+  svg .edge{stroke:var(--line);stroke-width:2;fill:none;}
+  svg .edge.dash{stroke-dasharray:5 5;}
+  svg .edge.lit{stroke:var(--accent);stroke-width:3;filter:drop-shadow(0 0 4px rgba(47,129,247,.6));}
+  .packet{fill:var(--accent);filter:drop-shadow(0 0 5px var(--accent));}
+
+  .legend{position:absolute;left:16px;bottom:14px;font-size:11px;color:var(--muted);background:rgba(1,4,9,.7);
+    border:1px solid var(--line);border-radius:8px;padding:8px 12px;z-index:3;}
+  .legend b{color:var(--text);} .legend .dash{display:inline-block;width:16px;border-top:2px dashed var(--muted);vertical-align:middle;margin-right:4px;}
+
+  .ctrls{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;
+    background:rgba(1,4,9,.82);border:1px solid var(--line);border-radius:999px;padding:7px 10px;z-index:4;}
+  .ctrls button{background:var(--panel2);border:1px solid var(--line);color:var(--text);width:34px;height:34px;border-radius:50%;cursor:pointer;font-size:14px;}
+  .ctrls button.play{background:var(--accent);border-color:var(--accent);color:#fff;width:40px;height:40px;}
+  .ctrls .prog{width:220px;height:5px;background:var(--panel2);border-radius:3px;overflow:hidden;}
+  .ctrls .prog>i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s;}
+  .ctrls .count{color:var(--muted);font-size:12px;min-width:46px;text-align:center;}
+
+  /* zoom overlay */
+  .overlay{position:absolute;inset:0;background:rgba(1,4,9,.78);z-index:20;display:none;align-items:center;justify-content:center;backdrop-filter:blur(3px);}
+  .overlay.show{display:flex;}
+  .zbox{width:min(680px,92%);max-height:84%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 24px;}
+  .zbox h3{margin:0 0 2px;font-size:20px;} .zbox .role{color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;}
+  .zbox .close{float:right;cursor:pointer;color:var(--muted);font-size:22px;line-height:1;}
+  .zbox ul{margin:14px 0;padding-left:18px;} .zbox li{margin:7px 0;color:#c9d1d9;}
+  .zbox .io{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px;}
+  .zbox .io .c{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px 13px;}
+  .zbox .io .c .h{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;}
+  .zbox .io .c .mono{font-size:12px;color:#cfe3ff;}
+  .zbox .seam{margin-top:14px;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;}
+  .zbox .seam b{color:var(--purple);}
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="logo">Q</div>
+    <div><b>QIMSDK Eval Service</b> <span class="sub">— animated walkthrough</span></div>
+    <div class="spacer"></div>
+    <span class="sub">click any box to zoom into its internals</span>
+    <button class="btn primary" id="submitBtn">▶ Submit dummy run</button>
+    <a class="btn" href="architecture.html">↗ Architecture map</a>
+    <a class="btn" href="dashboard.html">↗ Dashboard</a>
+  </div>
+
+  <div class="layout">
+    <div class="stagewrap">
+      <svg id="svg"></svg>
+      <div id="nodes"></div>
+
+      <div class="legend">
+        <div><b>Live now (Stage 0):</b> solid boxes</div>
+        <div><span class="dash"></span><b>Designed, stubbed:</b> dashed boxes (device, build, judge)</div>
+      </div>
+
+      <div class="ctrls">
+        <button id="prev" title="Previous">◀</button>
+        <button class="play" id="play" title="Play / pause">▶</button>
+        <button id="next" title="Next">▶▶</button>
+        <div class="prog"><i id="prog"></i></div>
+        <div class="count" id="count">0 / 0</div>
+        <button id="restart" title="Restart">↻</button>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="hd"><div class="step" id="sStep">Ready</div><h2 id="sTitle">Press “Submit dummy run”</h2></div>
+      <div class="body">
+        <p id="sBody">This page simulates one run flowing through the whole architecture. Hit <b>Submit dummy run</b> to watch a <code>RunRequest</code> travel from the trigger all the way to the dashboard — or step through it yourself with the controls below.</p>
+        <div class="what" id="sWhat" style="display:none;"></div>
+        <div class="tip" id="sTip"></div>
+      </div>
+      <div class="foot">Stage 0 = generate + static-grade + persist + show. Dashed stages (device / build / judge) are designed and seamed, shown here for the full picture.</div>
+    </div>
+  </div>
+
+  <div class="overlay" id="overlay"><div class="zbox" id="zbox"></div></div>
+
+<script>
+/* ============ node layout (coords in a 1000×640 virtual space) ============ */
+const N = {
+  pr:    {x:70,  y:110, t:"PR webhook",   s:"trigger",      live:true},
+  portal:{x:70,  y:200, t:"Portal",       s:"dashboard",    live:true},
+  rr:    {x:210, y:155, t:"RunRequest",   s:"one shape",    live:true, pill:"keystone"},
+  orch:  {x:370, y:155, t:"Orchestrator", s:"deterministic",live:true},
+  prov:  {x:540, y:60,  t:"Provisioner",  s:"pin commit",   live:true},
+  data:  {x:540, y:140, t:"Dataset/Suite",s:"frozen list",  live:true},
+  ws:    {x:540, y:300, t:"Build Workspace",s:"provision ×1",live:false, pill:"Stage 3"},
+  pool:  {x:540, y:220, t:"Generation ×10",s:"headless agents",live:true},
+  art:   {x:710, y:220, t:"Artifact Store",s:"+ telemetry",  live:true},
+  gate:  {x:710, y:140, t:"Grading gates",s:"static→L1→L2→judge",live:true},
+  build: {x:710, y:300, t:"Build (per-case)",s:"→ aarch64",  live:false, pill:"Stage 3"},
+  hub:   {x:710, y:380, t:"Device Hub",   s:"REST · lease/run",live:false, pill:"Stage 2"},
+  dev:   {x:710, y:460, t:"Device",       s:"IQ9075-EVK",   live:false},
+  rep:   {x:870, y:140, t:"Reporting",    s:"roll-up",      live:true},
+  dash:  {x:870, y:60,  t:"Dashboard",    s:"live status",  live:true},
+};
+/* edges: [from,to,dashed?] */
+const E = [
+  ["pr","rr"],["portal","rr"],["rr","orch"],
+  ["orch","prov"],["orch","data"],["orch","pool"],["orch","ws",true],
+  ["pool","art"],["pool","gate"],
+  ["gate","build",true],["build","hub",true],["gate","hub",true],
+  ["ws","build",true],["hub","dev",true],
+  ["gate","rep"],["rep","dash"],["art","rep"],
+];
+
+/* ============ steps ============ */
+const STEPS = [
+  {node:["portal","pr"],edge:[],title:"A run is requested",step:"Step 1 · Trigger",
+   body:"The dashboard’s New Run form (or a pull request) emits a single <code>RunRequest</code>. Both front doors build the <b>identical</b> shape — the orchestrator never learns which one fired.",
+   what:"Anti-brittleness keystone: trigger is decoupled from run. Add a portal, a schedule, anything later — zero core change.",
+   tip:"There is deliberately no CLI; PR + dashboard cover every path."},
+  {node:["rr"],edge:[["portal","rr"],["pr","rr"]],title:"RunRequest — the one shape",step:"Step 2 · Contract",
+   body:"Pinned <code>skills.commit</code>, the suite/tier, generator model + effort, grading depth, device needs. This frozen request is the single source of truth for everything that follows.",
+   what:"Everything downstream consumes only this. That’s why the system isn’t hardwired to PRs.",
+   tip:"Click the RunRequest box to see the full contract."},
+  {node:["orch"],edge:[["rr","orch"]],title:"Orchestrator takes over",step:"Step 3 · Control plane",
+   body:"A <b>deterministic</b> controller — no LLM here. It resolves the request, creates Run + Case rows, snapshots the config, and drives each case through the pipeline. It orchestrates; it never calls a model, SSHes, or builds.",
+   what:"Scripts-first: the backbone is reproducible and debuggable. Agents are used only where they add value.",
+   tip:""},
+  {node:["prov"],edge:[["orch","prov"]],title:"Pin the skill version",step:"Step 4 · Provision skills",
+   body:"The Provisioner clones <code>imsdk-skills</code> at the pinned commit (<code>8912549</code>), verifies it, and exposes the chosen skill folders — <i>with</i> their <code>references/*.sh</code> and example corpus — as a read-only skill set, cached by commit.",
+   what:"Immutability is what makes two runs comparable. No “latest”.",
+   tip:""},
+  {node:["data"],edge:[["orch","data"]],title:"Resolve the test list",step:"Step 5 · Dataset / Suite",
+   body:"The tier/suite resolves to a <b>frozen</b> list of tests pulled from the common pool. Freezing by suite-version means later edits to the suite never change what this run tested.",
+   what:"One case = one (test × skill-version). The run now knows exactly what it will evaluate.",
+   tip:""},
+  {node:["ws"],edge:[["orch","ws"]],title:"Provision the build workspace — once",step:"Step 6 · Build setup (Stage 3)",
+   body:"If any case is C or C++, the orchestrator provisions a build workspace <b>once for the whole run</b>: pull + install the SDK/toolchain so a compiler is ready. It does not compile anything yet.",
+   what:"The expensive SDK setup is paid once and reused by every build — not per artifact like the old deploy scripts.",
+   tip:"Dashed = designed + seamed, not in Stage 0. gst-launch / Python runs skip this entirely."},
+  {node:["pool"],edge:[["orch","pool"]],title:"Generate — up to 10 agents at once",step:"Step 7 · Generation",
+   body:"The orchestrator enqueues one job per case. The queue runs at most <b>10 headless Claude Agent SDK sessions concurrently</b> — the API throttles beyond that. Each session gets a clean workdir and the pinned skill, and writes the generated code.",
+   what:"A 200-case run still only ever has 10 agents in flight; the rest queue.",
+   tip:"Click “Generation ×10” to see inside one session."},
+  {node:["art"],edge:[["pool","art"]],title:"Capture everything, raw",step:"Step 8 · Artifacts + telemetry",
+   body:"Each session’s artifact bundle lands in the store alongside the <b>full trajectory</b> and <b>every statistic</b> it emitted — wall-clock + API duration, all token counts, per-model usage, cost, turns, session id, stop reason — plus a raw <code>sdk_result</code> blob.",
+   what:"Store it all, strip later. Cheaper than re-running 200 cases to recover a field you didn’t keep.",
+   tip:"Click the Artifact Store to see the stored telemetry shape."},
+  {node:["gate"],edge:[["pool","gate"]],title:"Static gate",step:"Step 9 · Grade (static)",
+   body:"The first gate is a pure function of the files: <b>structure</b> (required files present), <b>hallucination</b> (only real catalog plugins), and optional <b>semantic fidelity</b> vs a golden reference. A fail short-circuits later gates to <code>skip</code>.",
+   what:"Every gate reports pass / fail / skip / incomplete. “No evidence” is never a silent pass.",
+   tip:""},
+  {node:["build"],edge:[["gate","build"],["ws","build"]],title:"Build this case (C/C++)",step:"Step 10 · Build (Stage 3)",
+   body:"If the case needs a build, its generated source is compiled <b>in the run’s workspace</b> into an aarch64 binary, out-of-tree. A failed build short-circuits the device gates to <code>skip</code>; a passing build hands the binary to the device run.",
+   what:"Per-case path for C/C++ is: generate → static → build → deploy+run.",
+   tip:"gst-launch / Python skip straight from static to device."},
+  {node:["hub","dev"],edge:[["gate","hub"],["build","hub"],["hub","dev"]],title:"Run on a real device",step:"Step 11 · Device Hub (Stage 2)",
+   body:"The Hub leases a healthy device, deploys the script or binary, runs it, reads pipeline state (<b>L1: did it reach PLAYING?</b>), then collects logs and pulls output files. SSH stays entirely inside the hub.",
+   what:"Central leasing/health/failover — never unrestricted SSH from an agent container.",
+   tip:"Click the Device Hub to see its REST surface."},
+  {node:["gate"],edge:[["hub","gate"]],title:"L2 correctness + optional judge",step:"Step 12 · Grade (deep)",
+   body:"<b>L2</b> checks the output is actually right — a finalized MP4, expected overlay metadata, or a batched human review for visual cases. An optional <b>judge</b> model (separate, possibly stronger) can assess the whole trajectory.",
+   what:"Deterministic where possible; human review queue where inherently visual.",
+   tip:""},
+  {node:["rep","art"],edge:[["gate","rep"],["art","rep"]],title:"Roll up the evidence",step:"Step 13 · Reporting",
+   body:"Per-case results roll into a run report: pass rate per gate, cost / duration / token aggregates, by-skill and by-tag breakdowns — all as <b>pointers</b> to the heavy evidence, not copies.",
+   what:"The DB stays small; artifacts, trajectories, and device output stay linkable.",
+   tip:""},
+  {node:["dash"],edge:[["rep","dash"]],title:"Live on the dashboard",step:"Step 14 · Show + gate",
+   body:"The dashboard streams status the whole time (green/red/grey gate circles, cost, duration). The run returns an exit code — which, for a PR trigger, becomes the merge signal.",
+   what:"GitHub-Actions / Jenkins feel: watch every case live, drill into logs and the full trajectory.",
+   tip:"Open the Dashboard mockup to explore the real screens."},
+];
+
+/* ============ internals (zoom) ============ */
+const ZOOM = {
+  rr:{role:"Contract",h:"RunRequest",li:[
+    "The single shape every trigger produces.",
+    "Pinned <code>skills.commit</code> → reproducible, comparable runs.",
+    "Two independent model configs: generator vs judge.",
+    "<code>max_concurrency</code> capped at 10."],
+    in:["from: PR webhook / portal"],out:["to: Orchestrator"],
+    seam:"<b>Seam:</b> TriggerAdapter → RunRequest. New front doors are new adapters, nothing else changes."},
+  orch:{role:"Control plane",h:"Run Orchestrator",li:[
+    "Deterministic — contains no LLM.",
+    "Resolves suite→tests, creates Run + Case rows, snapshots config.",
+    "Decides: any case needs a build? enqueues generation; drives gates.",
+    "Resumable: state in the DB, not in memory."],
+    in:["RunRequest"],out:["jobs → queue","cases → gates"],
+    seam:"<b>Why scripts-first:</b> orchestration is a known DAG; an LLM here would add nondeterminism and cost for no gain."},
+  prov:{role:"Provision",h:"Skill-Version Provisioner",li:[
+    "Clones the skills repo at the pinned commit; verifies the SHA.",
+    "Exposes selected skill folders read-only — with <code>references/*.sh</code> + example corpus.",
+    "Caches by commit so repeat runs are instant."],
+    in:["{repo, commit, select[]}"],out:["immutable skill-set path"],
+    seam:"<b>Seam:</b> SkillVersionProvisioner. Shallow clones / mirrors / other repos slot in later."},
+  data:{role:"Dataset",h:"Dataset / Suite service",li:[
+    "Common pool of ~600 tests, many-to-many tags.",
+    "Suites are curated, versioned selections.",
+    "Tiers (basic/comprehensive/full) resolve to a suite.",
+    "Orchestrator consumes a frozen snapshot, never the live pool."],
+    in:["tier / suite_id"],out:["frozen test list"],
+    seam:"<b>Seam:</b> DatasetService / SuiteService. CRUD + live-filter UI is Stage 1."},
+  pool:{role:"Generation",h:"Generation workers (≤10)",li:[
+    "One headless Claude Agent SDK session per case, isolated workdir.",
+    "Reads the pinned skill, ranks examples, writes artifacts.",
+    "Hard cap of 10 concurrent — the API throttles higher.",
+    "Captures full trajectory + all telemetry, raw."],
+    in:["job: {case, skill_set, prompt, model, effort}"],out:["artifact bundle + trajectory + telemetry"],
+    seam:"<b>Seam:</b> GenerationWorker + JobQueue. Local subprocess now; Docker-per-case later. Broker later if ever needed."},
+  art:{role:"Evidence",h:"Artifact Store (capture-all)",li:[
+    "Content-addressed; bytes here, pointers in the DB.",
+    "Stores: artifacts, <code>stream.ndjson</code> trajectory, device output.",
+    "Telemetry: wall-clock + duration_ms + duration_api_ms, full usage block (incl. modelUsage), cost, num_turns, session_id, service_tier, stop_reason, permission_denials.",
+    "Raw <code>sdk_result</code> blob → future SDK fields kept with no schema change."],
+    in:["from each session"],out:["refs → report"],
+    seam:"<b>Principle:</b> store everything, strip at read time."},
+  gate:{role:"Grading",h:"Grading gates",li:[
+    "Ordered, uniform: static → L1 plays → L2 correct → judge.",
+    "Every gate returns pass / fail / skip / incomplete.",
+    "A failed gate short-circuits the rest to skip.",
+    "“No trustworthy evidence ≠ pass.”"],
+    in:["GradingContext {artifacts, device result?, trajectory?}"],out:["uniform GateResult[]"],
+    seam:"<b>Seam:</b> Grader. New dimensions are new gates — no schema change."},
+  ws:{role:"Build (Stage 3)",h:"Build Workspace — provision",li:[
+    "Runs once per run, only if C/C++ cases are present.",
+    "Pulls + installs the SDK/toolchain; prepares sysroot.",
+    "Does not compile — just makes a compiler ready."],
+    in:["{sdk_version, builder_kind}"],out:["workspace handle"],
+    seam:"<b>Seam:</b> BuildWorkspaceProvider. Build host (Docker/WSL/remote) is a provider choice."},
+  build:{role:"Build (Stage 3)",h:"Build — per case",li:[
+    "Compiles one case’s generated source → aarch64 binary.",
+    "Out-of-tree; failures isolated to that case.",
+    "Passing binary is handed to the Device Hub."],
+    in:["{workspace, artifact bundle}"],out:["BuiltBinary + build log"],
+    seam:"Replaces the old monolithic per-artifact SSH deploy scripts."},
+  hub:{role:"Device (Stage 2)",h:"Device Hub (standalone REST)",li:[
+    "Registry, health, lease/renew/release, deploy, run, read-state, collect, pull-files.",
+    "SSH / paramiko is internal only — never crosses the API.",
+    "Stage 8: health-driven selection, failover, human notify (Teams + email)."],
+    in:["POST /leases, /run, GET /state, /files"],out:["DeviceRunResult"],
+    seam:"<b>Seam:</b> DeviceRunner → HubDeviceRunner. REST now; an MCP facade can wrap it later."},
+  dev:{role:"Hardware",h:"Target device",li:[
+    "IQ9075-EVK / QLI 2.1 today; IQ8075-EVK / Ubuntu builds later.",
+    "Capabilities: camera, display, rtsp, npu-htp.",
+    "Recovery is manual (physical restart) → hub re-admits after health check."],
+    in:["deployed script / binary"],out:["pipeline state, logs, output files"],
+    seam:"New device types onboard via a standard protocol (Stage 9)."},
+  rep:{role:"Reporting",h:"Results & Reporting",li:[
+    "Rolls per-case results into a run report.",
+    "Pass rates per gate; cost / duration / token aggregates; by-skill, by-tag.",
+    "Points at evidence; never copies it."],
+    in:["results + artifact refs"],out:["run report + exit code"],
+    seam:"<b>Seam:</b> ResultsReporter. HTML / JSON / PR-comment render off one shape."},
+  dash:{role:"UI",h:"Dashboard + API",li:[
+    "GitHub-Actions / Jenkins feel; live via SSE/WebSocket.",
+    "New Run form, runs list, per-case gate circles, drill into logs/trajectory.",
+    "The only two front doors post the same RunRequest."],
+    in:["SSE stream + REST"],out:["what you see"],
+    seam:"Open dashboard.html to explore the real screens."},
+  pr:{role:"Trigger",h:"PR webhook (Stage 7)",li:[
+    "A PR against the skills repo → RunRequest pinned to the PR head SHA.",
+    "Tier chosen by change size / labels.",
+    "Posts a status check back = the merge signal.",
+    "Needs a self-hosted runner to reach the internal device."],
+    in:["GitHub PR event"],out:["RunRequest"],
+    seam:"Proves the decoupling: a whole new trigger, zero orchestrator edits."},
+  portal:{role:"Trigger",h:"Dashboard submission portal",li:[
+    "The New Run form POSTs to /runs.",
+    "Same RunRequest a PR produces.",
+    "Lets you submit evals manually, no PR required."],
+    in:["form fields"],out:["RunRequest"],
+    seam:"One of two front doors; both build the identical contract."},
+};
+
+/* ============ render stage ============ */
+const VW=1000, VH=540;
+const stage=document.querySelector(".stagewrap");
+const svg=document.getElementById("svg");
+const nodesEl=document.getElementById("nodes");
+svg.setAttribute("viewBox",`0 0 ${VW} ${VH}`);
+svg.setAttribute("preserveAspectRatio","xMidYMid meet");
+
+function anchor(id){return {x:N[id].x, y:N[id].y};}
+const edgeEls={};
+E.forEach(([a,b,dash])=>{
+  const p1=anchor(a),p2=anchor(b);
+  const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+  const mx=(p1.x+p2.x)/2;
+  path.setAttribute("d",`M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`);
+  path.setAttribute("class","edge"+(dash?" dash":""));
+  svg.appendChild(path);
+  edgeEls[a+">"+b]=path;
+});
+// packet
+const packet=document.createElementNS("http://www.w3.org/2000/svg","circle");
+packet.setAttribute("r","5");packet.setAttribute("class","packet");packet.style.opacity=0;
+svg.appendChild(packet);
+
+Object.entries(N).forEach(([id,n])=>{
+  const d=document.createElement("div");
+  d.className="node"+(n.live?"":" stub");
+  d.style.left=(n.x/VW*100)+"%";
+  d.style.top=(n.y/VH*100)+"%";
+  d.innerHTML=`<div class="t">${n.t}</div><div class="s">${n.s}</div>
+    ${n.pill?`<div class="badge">${n.pill}</div>`:""}<div class="zoom">zoom</div>`;
+  d.onclick=()=>openZoom(id);
+  d.id="node-"+id;
+  nodesEl.appendChild(d);
+});
+
+/* ============ playback ============ */
+let i=-1, playing=false, timer=null;
+const sStep=document.getElementById("sStep"),sTitle=document.getElementById("sTitle"),
+      sBody=document.getElementById("sBody"),sWhat=document.getElementById("sWhat"),sTip=document.getElementById("sTip"),
+      prog=document.getElementById("prog"),count=document.getElementById("count");
+
+function clearActive(){
+  Object.keys(N).forEach(id=>{document.getElementById("node-"+id).classList.remove("active");});
+  Object.values(edgeEls).forEach(e=>e.classList.remove("lit"));
+}
+function markDone(upto){
+  // mark nodes that have been active in prior steps
+  const seen=new Set();
+  for(let k=0;k<=upto;k++)STEPS[k].node.forEach(n=>seen.add(n));
+  Object.keys(N).forEach(id=>{
+    const el=document.getElementById("node-"+id);
+    el.classList.toggle("done",seen.has(id));
+  });
+}
+function dimFuture(step){
+  const active=new Set(step.node);
+  Object.keys(N).forEach(id=>{
+    document.getElementById("node-"+id).classList.remove("dim");
+  });
+}
+function animatePacket(edge){
+  const path=edgeEls[edge[0]+">"+edge[1]]||edgeEls[edge[1]+">"+edge[0]];
+  if(!path)return;
+  const len=path.getTotalLength();let t=0;
+  packet.style.opacity=1;
+  const run=()=>{
+    t+=0.03; if(t>1){packet.style.opacity=0;return;}
+    const pt=path.getPointAtLength(t*len);
+    packet.setAttribute("cx",pt.x);packet.setAttribute("cy",pt.y);
+    requestAnimationFrame(run);
+  };
+  run();
+}
+function show(idx){
+  if(idx<0||idx>=STEPS.length)return;
+  i=idx;const s=STEPS[i];
+  clearActive();
+  s.edge.forEach(e=>{const el=edgeEls[e[0]+">"+e[1]];if(el)el.classList.add("lit");});
+  s.node.forEach(n=>document.getElementById("node-"+n).classList.add("active"));
+  markDone(i);
+  if(s.edge[0])animatePacket(s.edge[0]);
+  sStep.textContent=s.step; sTitle.innerHTML=s.title; sBody.innerHTML=s.body;
+  if(s.what){sWhat.style.display="block";sWhat.innerHTML="💡 "+s.what;}else sWhat.style.display="none";
+  sTip.innerHTML=s.tip||"";
+  prog.style.width=((i+1)/STEPS.length*100)+"%";
+  count.textContent=(i+1)+" / "+STEPS.length;
+}
+function next(){ if(i<STEPS.length-1)show(i+1); else pause(); }
+function prev(){ if(i>0)show(i-1); }
+function play(){ playing=true;document.getElementById("play").textContent="⏸";
+  if(i>=STEPS.length-1)show(0);
+  timer=setInterval(()=>{ if(i>=STEPS.length-1){pause();return;} next(); },2600); }
+function pause(){ playing=false;document.getElementById("play").textContent="▶";clearInterval(timer); }
+function toggle(){ playing?pause():play(); }
+
+document.getElementById("play").onclick=toggle;
+document.getElementById("next").onclick=()=>{pause();next();};
+document.getElementById("prev").onclick=()=>{pause();prev();};
+document.getElementById("restart").onclick=()=>{pause();show(0);};
+document.getElementById("submitBtn").onclick=()=>{show(0);play();};
+document.addEventListener("keydown",e=>{
+  if(e.key==="ArrowRight"){pause();next();}
+  if(e.key==="ArrowLeft"){pause();prev();}
+  if(e.key===" "){e.preventDefault();toggle();}
+  if(e.key==="Escape")closeZoom();
+});
+
+/* ============ zoom overlay ============ */
+const overlay=document.getElementById("overlay"),zbox=document.getElementById("zbox");
+function openZoom(id){
+  const z=ZOOM[id];if(!z)return;
+  zbox.innerHTML=`<span class="close" onclick="closeZoom()">×</span>
+    <div class="role">${z.role}</div><h3>${z.h}</h3>
+    <ul>${z.li.map(x=>`<li>${x}</li>`).join("")}</ul>
+    <div class="io">
+      <div class="c"><div class="h">Input</div><div class="mono">${z.in.join("<br>")}</div></div>
+      <div class="c"><div class="h">Output</div><div class="mono">${z.out.join("<br>")}</div></div>
+    </div>
+    <div class="seam">${z.seam}</div>`;
+  overlay.classList.add("show");
+}
+function closeZoom(){overlay.classList.remove("show");}
+overlay.onclick=e=>{if(e.target===overlay)closeZoom();};
+
+/* idle intro state */
+count.textContent="0 / "+STEPS.length;
+</script>
+</body>
+</html>
