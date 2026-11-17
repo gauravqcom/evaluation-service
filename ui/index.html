@@ -47,6 +47,7 @@
   .lrow:hover{background:var(--hov)}
   .grid-runs{grid-template-columns:1fr 170px 90px 100px}
   .grid-tests{grid-template-columns:28px 1fr 100px}
+  .grid-test-list{grid-template-columns:28px 1fr}
   .lrow .num{color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
   .lrow .nm{font-weight:500;display:flex;align-items:center;gap:10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .lrow .mid{color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
@@ -131,9 +132,10 @@
   </header>
   <nav>
     <a id="tab-runs" class="active" onclick="go('runs')">Runs</a>
+    <a id="tab-suites" onclick="go('suites')">Suites</a>
     <a id="tab-help" onclick="go('help')">Help</a>
   </nav>
-  <div class="skillbar"><label>Skill</label><select id="skill" onchange="goRuns()"></select></div>
+  <div class="skillbar"><label>Skill</label><select id="skill" onchange="onSkillChange()"></select></div>
   <div id="view"></div>
 </div>
 
@@ -194,20 +196,33 @@ const CONFIG_REF={Model:"The .tflite model run in the pipeline's inference stage
 function set(html){document.getElementById('view').innerHTML=html}
 function setHash(h){suppress=true;location.hash=h;setTimeout(()=>suppress=false,0);}
 function tabnav(){document.getElementById('tab-runs').classList.toggle('active',TAB==='runs');
+  document.getElementById('tab-suites').classList.toggle('active',TAB==='suites');
   document.getElementById('tab-help').classList.toggle('active',TAB==='help')}
 function setSkill(id){if(id&&document.getElementById('skill').value!==id)document.getElementById('skill').value=id;}
 
-function go(t){ setHash(t==='help'?'#help':'#runs'); route(); }
+function go(t){ setHash(t==='help'?'#help':t==='suites'?'#suites':'#runs'); route(); }
 function goRuns(){ setHash('#runs'); route(); }
+function onSkillChange(){
+  // stay on whichever tab the skill selector was changed from — only Runs/Case/New jump to Runs
+  // (a run/case is pinned to the skill it belongs to, so there's nowhere else for them to go)
+  if(TAB==='suites')     { setHash('#suites'); _suites(); }
+  else if(TAB==='help')  { setHash('#help'); _help(); }
+  else                   { goRuns(); }
+}
 function openRun(id){ setHash('#run/'+id); route(); }
 function openTest(id){ setHash('#case/'+id); route(); }
 function openForm(){ setHash('#new'); route(); }
+function openSuite(id){ setHash('#suite/'+id); route(); }
+function openTestDetail(id){ setHash('#test/'+id); route(); }
 
 function route(){
   const h=location.hash.replace(/^#/,'');
   if(h.startsWith('run/'))      { TAB='runs'; _run(h.slice(4)); }
   else if(h.startsWith('case/')){ TAB='runs'; _case(h.slice(5)); }
   else if(h==='new')            { TAB='runs'; _form(); }
+  else if(h.startsWith('suite/')){ TAB='suites'; _suiteDetail(h.slice(6)); }
+  else if(h.startsWith('test/')) { TAB='suites'; _testDetail(h.slice(5)); }
+  else if(h==='suites')         { TAB='suites'; _suites(); }
   else if(h==='help')           { TAB='help'; _help(); }
   else                          { TAB='runs'; _runs(); }
 }
@@ -222,7 +237,7 @@ async function _runs(){
   const body=!runs.length?`<div class="empty">No runs yet for this skill. Start one with New run.</div>`:
     `<div class="ghead grid-runs"><div>Run</div><div>Date</div><div class="c">Tests</div><div class="c">Status</div></div>
      ${runs.map(r=>`<div class="lrow grid-runs" onclick="openRun('${r.id}')">
-        <div class="nm"><span>Run #${r.n}<span class="sub"><code class="sha">${r.commit}</code></span></span></div>
+        <div class="nm"><span>Run #${r.n}<span class="sub"><code class="sha">${r.commit}</code> · ${r.suite}</span></span></div>
         <div class="mid">${r.started}</div>
         <div class="r">${r.rate}</div>
         <div class="r">${r.status==='running'?'<span class="spin d"></span> running':runWord(r.status)}</div></div>`).join("")}`;
@@ -243,12 +258,16 @@ function setSrcMode(m){
   document.getElementById('src-upload').classList.toggle('active', m==='upload');
   document.getElementById('src-ctl').innerHTML=srcCtlHtml();
 }
-function _form(){ poll=""; tabnav(); srcMode='git';
+async function _form(){ poll=""; tabnav(); srcMode='git';
+  set(`<div class="empty">Loading…</div>`);
+  const suites=await api(`/api/suites?skill=${skill()}`);
   set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / New run</p>
    <h2 style="font-size:16px;margin:0 0 6px">Start a run</h2>
-   <p class="tcount">Evaluates all tests for the selected skill at one commit or an uploaded skill. Maps to a RunRequest.</p>
+   <p class="tcount">Evaluates the selected test suite for this skill at one commit or an uploaded skill. Maps to a RunRequest.</p>
    <div class="form">
      <div class="fld"><label>Skill</label><div class="ctl"><b>${skillName()}</b></div></div>
+     <div class="fld"><label>Test suite</label><div class="ctl">
+        <select id="f-suite">${suites.map(s=>`<option value="${s.id}" ${s.is_default?'selected':''} ${s.count===0?'disabled':''}>${s.name}${s.is_default?' (all tests)':''} — ${s.count} test${s.count===1?'':'s'}</option>`).join("")}</select></div></div>
      <div class="fld"><label>Skill source</label><div class="ctl">
         <div class="srctoggle">
           <button type="button" class="pill active" id="src-git" onclick="setSrcMode('git')">Pinned commit</button>
@@ -280,6 +299,7 @@ async function startRun(){
     skillSource={kind:"git",ref:document.getElementById('f-commit').value.trim()||"HEAD"};
   }
   const body={source:{kind:"portal"},skill:{name:skillName(),source:skillSource},
+    suite:{id:document.getElementById('f-suite').value},
     prompts:["*"],generation:{model:document.getElementById('f-model').value,effort:document.getElementById('f-effort').value},
     device:{required:document.getElementById('f-device').checked}};
   msg.textContent="submitting…";
@@ -292,9 +312,10 @@ async function startRun(){
 async function _run(id){ poll="run:"+id; tabnav();
   if(!document.querySelector('.runhead')) set(`<div class="empty">Loading…</div>`);
   const r=await api(`/api/runs/${id}`); if(poll!=="run:"+id) return;
+  if(r.detail){ set(`<p class="crumb"><a onclick="goRuns()">Runs</a></p><div class="empty">${r.detail}</div>`); return; }
   setSkill(r.skill_id);
   const srcLabel=r.source_kind==='upload'?'Uploaded skill':'Commit';
-  const meta={Skill:r.skill,[srcLabel]:r.commit,Model:r.model,Effort:r.effort,Device:r.device||'—',
+  const meta={Skill:r.skill,Suite:r.suite,[srcLabel]:r.commit,Model:r.model,Effort:r.effort,Device:r.device||'—',
     Cost:r.cost,Tokens:r.tokens,Started:r.started,Duration:r.dur};
   const cstat=c=>(c.status==='running'||c.status==='pending')?'<span class="spin d"></span> running':(c.status==='ok'?'pass':c.status);
   const rows=r.cases.map((c,i)=>`<div class="lrow grid-tests" onclick="openTest('${c.id}')">
@@ -312,6 +333,7 @@ async function _run(id){ poll="run:"+id; tabnav();
 async function _case(id){ poll="case:"+id; tabnav();
   if(!document.querySelector('.runhead')) set(`<div class="empty">Loading…</div>`);
   const c=await api(`/api/cases/${id}`); if(poll!=="case:"+id) return;
+  if(c.detail){ set(`<p class="crumb"><a onclick="goRuns()">Runs</a></p><div class="empty">${c.detail}</div>`); return; }
   setSkill(c.skill_id);
   const prompt=await fetch(c.prompt_ref).then(r=>r.text()).catch(()=>"(prompt unavailable)");
   const el=c.elements||{imsdk:[],opensource:[]};
@@ -358,6 +380,84 @@ async function _case(id){ poll="case:"+id; tabnav();
   if(running) setTimeout(()=>{ if(poll==="case:"+id) _case(id); },2500);
 }
 
+let suiteNewOpen=false, lastSuiteView=null;
+async function _suites(){ poll=""; tabnav(); lastSuiteView=null;
+  set(`<div class="empty">Loading…</div>`);
+  const [suites, tests] = await Promise.all([api(`/api/suites?skill=${skill()}`), api(`/api/tests?skill=${skill()}`)]);
+  const rowsHtml = suites.map(s=>{
+    const greyed = s.is_default && s.count===0;
+    return `<div class="lrow" style="grid-template-columns:1fr auto auto;${greyed?'color:var(--mut)':''}" onclick="openSuite('${s.id}')">
+      <div class="nm">${s.name}${s.is_default?' <span class="sub">(all tests)</span>':''}</div>
+      <div class="mid">${s.count===0?'no tests onboarded yet':s.count+' test'+(s.count===1?'':'s')}</div>
+      <div class="r">${s.is_default?'':`<a onclick="event.stopPropagation();deleteSuite('${s.id}')" style="color:var(--mut);cursor:pointer">delete</a>`}</div>
+    </div>`;
+  }).join("");
+  const newForm = suiteNewOpen ? `<div class="form" style="margin-top:14px">
+     <div class="fld"><label>Name</label><div class="ctl"><input type="text" id="suite-name" placeholder="e.g. smoke"></div></div>
+     <div class="fld"><label>Tests</label><div class="ctl">
+        ${tests.map(t=>`<span class="chk" style="display:block;margin-bottom:4px"><input type="checkbox" value="${t.id}" class="suite-test-ck"> ${t.title}</span>`).join("")}
+        ${!tests.length?'<span style="color:var(--mut);font-size:12.5px">no tests onboarded for this skill yet</span>':''}</div></div>
+     <div class="actions"><button class="btn btn-primary" onclick="createSuite()">Create</button>
+        <button class="btn btn-ghost" onclick="suiteNewOpen=false;_suites()">Cancel</button><span class="msg" id="suite-msg"></span></div>
+   </div>` : '';
+  set(`<div class="toolbar"><h2>Test suites</h2><div class="spacer"></div>
+      <button class="btn btn-primary" onclick="suiteNewOpen=true;_suites()">New suite</button></div>
+   ${rowsHtml}${newForm}`);
+}
+async function createSuite(){
+  const msg=document.getElementById('suite-msg');
+  const name=document.getElementById('suite-name').value.trim();
+  const test_ids=[...document.querySelectorAll('.suite-test-ck:checked')].map(c=>c.value);
+  if(!name){ msg.textContent="name is required"; return; }
+  if(!test_ids.length){ msg.textContent="pick at least one test"; return; }
+  const r=await fetch('/api/suites',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({skill_id:skill(), name, test_ids})});
+  const j=await r.json();
+  if(!r.ok){ msg.textContent=j.detail||"could not create"; return; }
+  suiteNewOpen=false; _suites();
+}
+async function deleteSuite(id){
+  await fetch(`/api/suites/${id}`,{method:'DELETE'});
+  _suites();
+}
+
+async function _suiteDetail(id){ poll=""; tabnav();
+  set(`<div class="empty">Loading…</div>`);
+  const d=await api(`/api/suites/${id}?skill=${skill()}`);
+  if(d.detail){ set(`<p class="crumb"><a onclick="go('suites')">Suites</a></p><div class="empty">${d.detail}</div>`); return; }
+  lastSuiteView={id:d.id,name:d.name};
+  setSkill(d.skill_id);
+  const rows = d.tests.length
+    ? `<div class="ghead grid-test-list"><div>#</div><div>Test</div></div>
+       ${d.tests.map((t,i)=>`<div class="lrow grid-test-list" onclick="openTestDetail('${t.id}')">
+         <div class="num">${i+1}</div><div class="nm">${t.title}</div></div>`).join("")}`
+    : `<div class="empty">No tests in this suite yet.</div>`;
+  set(`<p class="crumb"><a onclick="go('suites')">Suites</a> / ${d.name}</p>
+   <div class="runhead"><h2>${d.name}</h2>${d.is_default?'<span class="sub">all tests</span>':''}</div>
+   <p class="tcount">${d.skill_name} · ${d.tests.length} test${d.tests.length===1?'':'s'}</p>
+   ${rows}`);
+}
+
+async function _testDetail(id){ poll=""; tabnav();
+  set(`<div class="empty">Loading…</div>`);
+  const t=await api(`/api/tests/${id}`);
+  if(t.detail){ set(`<p class="crumb"><a onclick="go('suites')">Suites</a></p><div class="empty">${t.detail}</div>`); return; }
+  setSkill(t.skill_id);
+  const prompt=await fetch(t.prompt_ref).then(r=>r.text()).catch(()=>"(prompt unavailable)");
+  const order=["Input","Model","Labels","Output"];
+  const ck=[...order.filter(k=>k in t.config), ...Object.keys(t.config).filter(k=>!order.includes(k))];
+  const crumb = lastSuiteView && lastSuiteView.id
+    ? `<a onclick="go('suites')">Suites</a> / <a onclick="openSuite('${lastSuiteView.id}')">${lastSuiteView.name}</a> / ${t.title}`
+    : `<a onclick="go('suites')">Suites</a> / ${t.title}`;
+  set(`<p class="crumb">${crumb}</p>
+   <div class="runhead"><h2>${t.title}</h2></div>
+   <p class="tcount">${t.skill_name}</p>
+   <details class="disc" open style="margin-top:12px"><summary>Prompt</summary>
+     <div class="disc-body"><pre style="margin-top:0">${prompt.replace(/</g,'&lt;')}</pre></div></details>
+   ${ck.length?`<dl class="kv">${ck.map(k=>`<dt>${k}</dt><dd>${t.config[k]}</dd>`).join("")}</dl>`:''}
+   <p class="note">This is the test's authored definition — no run has evaluated it here. Start a run against a suite that includes it to see results.</p>`);
+}
+
 async function _help(){ poll=""; tabnav();
   const sectionLabel=t=>`<div style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:20px 0 8px">${t}</div>`;
   const gateBlocks=Object.entries(GATE_REF).map(([g,info])=>`
@@ -393,7 +493,7 @@ async function _help(){ poll=""; tabnav();
    ${sectionLabel('Config fields (free-form, not a fixed set)')}
    ${configRows}
    ${exampleBlock}
-   <p class="note">A run evaluates all tests for the selected skill at one commit.</p>`);
+   <p class="note">A run evaluates the selected test suite for the skill at one commit (default suite = every onboarded test).</p>`);
 }
 
 async function boot(){

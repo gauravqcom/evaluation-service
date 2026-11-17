@@ -51,6 +51,59 @@ class Repository:
         rows = self.s.scalars(select(models.Test).where(models.Test.skill_id == skill_id)).all()
         return [{"id": r.id, "slug": r.slug, "title": r.title} for r in rows]
 
+    # --- suites ---
+    def suites(self, skill_id: str) -> list[dict]:
+        """"default" (all tests) first, always — virtual, never a stored row, so it can't go
+        stale as tests are onboarded. Real rows are named, explicit subsets after it."""
+        all_tests = self.tests(skill_id)
+        out = [{"id": "default", "name": "Default", "is_default": True,
+                "count": len(all_tests), "test_ids": [t["id"] for t in all_tests]}]
+        rows = self.s.scalars(select(models.Suite).where(models.Suite.skill_id == skill_id)).all()
+        for r in rows:
+            out.append({"id": r.id, "name": r.name, "is_default": False,
+                        "count": len(r.tests), "test_ids": [t.id for t in r.tests]})
+        return out
+
+    def suite_test_ids(self, skill_id: str, suite_id: Optional[str]) -> list[str]:
+        """Resolve a suite selection (None/"default" → every test for the skill) to test ids."""
+        if not suite_id or suite_id == "default":
+            return [t["id"] for t in self.tests(skill_id)]
+        suite = self.s.get(models.Suite, suite_id)
+        if not suite or suite.skill_id != skill_id:
+            raise ValueError(f"unknown suite: {suite_id}")
+        return [t.id for t in suite.tests]
+
+    def suite_name(self, suite_id: Optional[str]) -> str:
+        if not suite_id:
+            return "Default"
+        suite = self.s.get(models.Suite, suite_id)
+        return suite.name if suite else "Default"
+
+    def suite_detail(self, skill_id: str, suite_id: str) -> Optional[dict]:
+        skill = self.s.get(models.Skill, skill_id)
+        if not skill:
+            return None
+        if not suite_id or suite_id == "default":
+            return {"id": "default", "name": "Default", "is_default": True,
+                    "skill_id": skill_id, "skill_name": skill.name, "tests": self.tests(skill_id)}
+        suite = self.s.get(models.Suite, suite_id)
+        if not suite or suite.skill_id != skill_id:
+            return None
+        return {"id": suite.id, "name": suite.name, "is_default": False,
+                "skill_id": skill_id, "skill_name": skill.name,
+                "tests": [{"id": t.id, "slug": t.slug, "title": t.title} for t in suite.tests]}
+
+    def test_detail(self, test_id: str) -> Optional[dict]:
+        """A test's own authored definition — prompt + golden properties — independent of any
+        run. Deliberately omits elements_json (not shown anywhere outside a case, per design)."""
+        t = self.s.get(models.Test, test_id)
+        if not t:
+            return None
+        g = t.golden
+        props = dict((g.properties_json if g else {}) or {})
+        return {"id": t.id, "title": t.title, "skill_id": t.skill_id, "skill_name": t.skill.name,
+                "prompt_ref": f"/artifacts/{t.prompt_path}", "config": props}
+
     # --- runs ---
     def runs(self, skill_id: str) -> list[dict]:
         rows = self.s.scalars(
@@ -58,6 +111,7 @@ class Repository:
         ).all()
         return [{
             "id": r.id, "n": i_n, "commit": _ref_label(r), "source_kind": r.source_kind,
+            "suite": r.suite_label,
             "started": r.started_at.strftime("%b %d, %Y %H:%M UTC"),
             "status": _run_status(r.cases), "rate": _rate(r.cases),
         } for i_n, r in self._numbered(rows)]
@@ -75,7 +129,7 @@ class Repository:
         n = self._run_number(r)
         return {
             "id": r.id, "n": n, "skill": r.skill.name, "skill_id": r.skill_id,
-            "commit": _ref_label(r), "source_kind": r.source_kind,
+            "commit": _ref_label(r), "source_kind": r.source_kind, "suite": r.suite_label,
             "model": r.model, "effort": r.effort, "device": r.device,
             "cost": f"${r.cost_usd:.2f}" if r.cost_usd is not None else "—",
             "tokens": (f"{(r.tokens_in or 0)/1000:.1f}k in · {(r.tokens_out or 0)/1000:.1f}k out · "

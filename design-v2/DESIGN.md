@@ -117,6 +117,7 @@ NPU float ordering and the hardware encoder are not bit-reproducible. The golden
                   "source": { "kind": "git", "ref": "<sha | branch | tag>" }
                   //    or: { "kind": "upload", "upload_id": "<content-hash>", "filename": "..." }
                 },
+  "suite":      { "id": "default | suite-<id>" },           // which tests — "default" = every onboarded test
   "prompts":    ["test_id", "..."],                         // the cases to run
   "generation": { "model": "claude-sonnet-5", "effort": "low" },
   "device":     { "required": true }                        // false → runtime gates skip, not fail
@@ -129,7 +130,10 @@ uploaded skill is pinned the same way, just by content hash instead of a commit*
 immutability property, different source. Either way `skill.name` is unchanged: it selects the
 `SkillProfile` (grading rules, entry files, deploy mode), which never depends on where the skill's
 bytes came from — only *provisioning* branches on source kind, nothing downstream does. Model and
-effort default to sonnet-5 / low and are the axis you vary to compare generations.
+effort default to sonnet-5 / low and are the axis you vary to compare generations. `suite.id`
+selects which tests fan out into cases; `"default"` is **virtual** — "every test for this skill" —
+never a stored row, so it can't go stale as tests are onboarded. Named suites are explicit, stored
+subsets, for when you want a smoke run instead of the full set.
 
 ---
 
@@ -143,6 +147,8 @@ erDiagram
   skill ||--o{ test : has
   test  ||--o| golden : "reference"
   skill ||--o{ run : "evaluated by"
+  skill ||--o{ suite : "groups tests for"
+  suite }o--o{ test : "names a subset of"
   run   ||--o{ case : "fans out into"
   test  ||--o{ case : "instance of"
   case  ||--o{ gate_result : "graded by"
@@ -154,7 +160,9 @@ erDiagram
 | `skill` | id, name |
 | `test` | id, skill_id, slug, prompt_path |
 | `golden` | id, test_id, elements_json, properties_json, output_ref, frame_ref |
-| `run` | id, skill_id, source_kind (git\|upload), version, resolved_sha, model, effort, device_required, status, started_at, finished_at, cost_usd, tokens_in, tokens_out |
+| `suite` | id, skill_id, name — a named, explicit subset; the "default" suite (all tests) is **not** a row here, it's computed |
+| `suite_test` | suite_id, test_id — membership (many-to-many: a test can sit in several suites) |
+| `run` | id, skill_id, source_kind (git\|upload), version, resolved_sha, suite_id (null = default), suite_label, model, effort, device_required, status, started_at, finished_at, cost_usd, tokens_in, tokens_out |
 | `case` | id, run_id, test_id, status, verdict, artifact_dir, duration_ms |
 | `gate_result` | id, case_id, gate, status, evidence_json |
 | `step` | id, case_id, name, ord, status, duration_ms, log_ref |
@@ -177,7 +185,10 @@ pinned"), just a different kind of pin.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/skills/upload` | Store an uploaded skill `.zip`, content-addressed → `{upload_id, filename}`. |
-| POST | `/api/runs` | Accept a `RunRequest`, create run + cases, start the executor → `{run_id}`. |
+| GET | `/api/suites?skill=` | List suites for a skill — `default` (virtual, all tests) first, then named subsets. |
+| POST | `/api/suites` | Create a named suite `{skill_id, name, test_ids}` → `{suite_id}`. |
+| DELETE | `/api/suites/{id}` | Delete a named suite (the virtual `default` id 400s — there's no row to delete). |
+| POST | `/api/runs` | Accept a `RunRequest`, create run + cases for the resolved suite, start the executor → `{run_id}`. |
 | GET | `/api/runs?skill=` | Runs list (newest first). |
 | GET | `/api/runs/{id}` | Run detail + its cases. |
 | GET | `/api/cases/{id}` | Gates, config, steps (with live log lines), artifact + trajectory refs. |
@@ -196,14 +207,16 @@ is a later upgrade behind the same endpoints.)
 ## 7. The UI — what it exposes
 
 A single-page dashboard over the API. It is **hash-routed**, so every view has a shareable URL and
-back/forward work. There are three levels — **Runs → Run → Case** — plus a **Help** tab that
-annotates one example. What each view shows, and the API calls behind it:
+back/forward work. There are three levels — **Runs → Run → Case** — plus a **Suites** tab for
+managing test suites and a **Help** tab that annotates one example. What each view shows, and the
+API calls behind it:
 
 | URL | View | Shows | API calls |
 |---|---|---|---|
-| `#runs` | Runs list | one row per run: `Run #n`, commit, started (UTC), tests pass-rate, status | `GET /api/skills`, `GET /api/runs?skill=` |
-| `#new` | New-run form | the `RunRequest` inputs: skill, a **source toggle** (pinned commit/ref vs upload a `.zip`), model, effort, device-required | `POST /api/skills/upload` (only if uploading) then `POST /api/runs` |
-| `#run/{id}` | Run detail | status badge, started (UTC) on the right, a **Details** dropdown (skill, commit *or* uploaded filename, model, effort, device, cost, tokens, duration), and the per-test grid | `GET /api/runs/{id}` — re-polled every ~2.5s while running |
+| `#runs` | Runs list | one row per run: `Run #n`, commit + suite, started (UTC), tests pass-rate, status | `GET /api/skills`, `GET /api/runs?skill=` |
+| `#suites` | Suites | `Default` (all tests, greyed if none onboarded) + named suites with test counts; create/delete | `GET /api/suites?skill=`, `GET /api/tests?skill=`, `POST`/`DELETE /api/suites` |
+| `#new` | New-run form | the `RunRequest` inputs: skill, **test suite**, a **source toggle** (pinned commit/ref vs upload a `.zip`), model, effort, device-required | `GET /api/suites?skill=`, `POST /api/skills/upload` (only if uploading), then `POST /api/runs` |
+| `#run/{id}` | Run detail | status badge, started (UTC) on the right, a **Details** dropdown (skill, suite, commit *or* uploaded filename, model, effort, device, cost, tokens, duration), and the per-test grid | `GET /api/runs/{id}` — re-polled every ~2.5s while running |
 | `#case/{id}` | Case detail | Prompt; Details (Input, Model, Labels, Output); Generated files (`main.py`, `README.md`); Output artifacts (video + `device.log`, `result.json`); the **Steps** console (live); an **agent trajectory** link | `GET /api/cases/{id}` (polled), then `GET /view/…` or `GET /artifacts/…mp4` on demand |
 | `#help` | Help | an annotated example — what each gate and field means | `GET /api/runs`, `/api/runs/{id}`, `/api/cases/{id}` |
 
@@ -328,9 +341,9 @@ pieces, each an addition behind an existing seam:
 - **Device setup / onboarding** — register a device, stage its models/labels/media, run a
   capability + health check, mark it ready. Today one device, hand-configured via
   `DEPLOY_CWD/configs/.env`.
-- **Test-suite management** — CRUD for tests and named suites, tags + filter UI, and a
-  **test-onboarding skill** that produces a test's `prompt.md` + `meta.json` + golden reference.
-  Today tests and goldens are authored by hand.
+- **Test onboarding** — a **test-onboarding skill** that produces a test's `prompt.md` + `meta.json`
+  + golden reference, so adding a test doesn't require hand-authoring those files. (Suite
+  management itself — named, filterable subsets of tests, selectable on New Run — is built: §5–§7.)
 - **GitHub integration** — PR webhook → `RunRequest` (pinned to the PR head) + a status check posted
   back to the PR. This is the payoff of trigger-decoupling. Today portal-only.
 

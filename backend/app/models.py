@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import ForeignKey, JSON, String
+from sqlalchemy import Column, ForeignKey, JSON, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -19,6 +19,7 @@ class Skill(Base):
     name: Mapped[str] = mapped_column(String)                           # qimsdk-...-app-builder
     tests: Mapped[list["Test"]] = relationship(back_populates="skill")
     runs: Mapped[list["Run"]] = relationship(back_populates="skill")
+    suites: Mapped[list["Suite"]] = relationship(back_populates="skill")
 
 
 class Test(Base):
@@ -30,6 +31,25 @@ class Test(Base):
     prompt_path: Mapped[str] = mapped_column(String)                    # file ref
     skill: Mapped[Skill] = relationship(back_populates="tests")
     golden: Mapped[Optional["Golden"]] = relationship(back_populates="test", uselist=False)
+
+
+suite_test = Table(
+    "suite_test", Base.metadata,
+    Column("suite_id", ForeignKey("suite.id"), primary_key=True),
+    Column("test_id", ForeignKey("test.id"), primary_key=True),
+)
+
+
+class Suite(Base):
+    """A named, explicit subset of a skill's tests. The implicit "default" suite (= every
+    test for the skill) is never stored here — it's computed, so it can't go stale as tests
+    are onboarded. Only real, user-created subsets are rows."""
+    __tablename__ = "suite"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    skill_id: Mapped[str] = mapped_column(ForeignKey("skill.id"))
+    name: Mapped[str] = mapped_column(String)
+    skill: Mapped[Skill] = relationship(back_populates="suites")
+    tests: Mapped[list["Test"]] = relationship(secondary=suite_test)
 
 
 class Golden(Base):
@@ -50,6 +70,8 @@ class Run(Base):
     source_kind: Mapped[str] = mapped_column(String, default="git")     # git | upload
     version: Mapped[str] = mapped_column(String)                        # requested ref, or upload filename
     resolved_sha: Mapped[str] = mapped_column(String)                   # pinned commit, or upload_id
+    suite_id: Mapped[Optional[str]] = mapped_column(ForeignKey("suite.id"), nullable=True)   # None = default (all tests)
+    suite_label: Mapped[str] = mapped_column(String, default="Default")  # denormalized: survives a rename/delete
     model: Mapped[str] = mapped_column(String)
     effort: Mapped[str] = mapped_column(String)
     device_required: Mapped[bool] = mapped_column(default=True)

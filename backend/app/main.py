@@ -15,7 +15,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -43,37 +43,100 @@ def _shutdown() -> None:
     executor.reconcile_interrupted()       # best-effort on graceful stop (startup is the backstop)
 
 
-def repo() -> Repository:
-    return Repository(SessionLocal())
+def get_repo():
+    """FastAPI dependency: one session per request, always closed after the response is
+    built — the un-closed `SessionLocal()` per call this replaced leaked a connection on
+    every GET, which under sustained polling (e.g. a CI job) exhausts the pool (5+10) and
+    then blocks *every* request, including the executor's own background writes."""
+    s = SessionLocal()
+    try:
+        yield Repository(s)
+    finally:
+        s.close()
 
 
 # ---- API (read-only in phase 1/2) ----
 @app.get("/api/skills")
-def skills():
-    return repo().skills()
+def skills(repo: Repository = Depends(get_repo)):
+    return repo.skills()
 
 
 @app.get("/api/tests")
-def tests(skill: str):
-    return repo().tests(skill)
+def tests(skill: str, repo: Repository = Depends(get_repo)):
+    return repo.tests(skill)
+
+
+@app.get("/api/suites")
+def suites(skill: str, repo: Repository = Depends(get_repo)):
+    return repo.suites(skill)
+
+
+@app.post("/api/suites")
+def create_suite(req: dict):
+    skill_id = req.get("skill_id")
+    name = (req.get("name") or "").strip()
+    test_ids = req.get("test_ids") or []
+    if not name or name.lower() == "default":
+        raise HTTPException(400, "name is required and must not be 'default'")
+    if not test_ids:
+        raise HTTPException(400, "a suite needs at least one test")
+    s = SessionLocal()
+    tests = s.scalars(select(models.Test).where(models.Test.id.in_(test_ids))).all()
+    if len(tests) != len(set(test_ids)):
+        s.close()
+        raise HTTPException(400, "one or more test_ids are unknown")
+    suite_id = f"suite-{uuid.uuid4().hex[:8]}"
+    s.add(models.Suite(id=suite_id, skill_id=skill_id, name=name, tests=tests))
+    s.commit(); s.close()
+    return {"suite_id": suite_id}
+
+
+@app.delete("/api/suites/{suite_id}")
+def delete_suite(suite_id: str):
+    if suite_id == "default":
+        raise HTTPException(400, "the default suite isn't a stored row — nothing to delete")
+    s = SessionLocal()
+    suite = s.get(models.Suite, suite_id)
+    if not suite:
+        s.close()
+        raise HTTPException(404, "suite not found")
+    s.delete(suite)
+    s.commit(); s.close()
+    return {"ok": True}
+
+
+@app.get("/api/suites/{suite_id}")
+def suite_detail(suite_id: str, skill: str, repo: Repository = Depends(get_repo)):
+    d = repo.suite_detail(skill, suite_id)
+    if not d:
+        raise HTTPException(404, "suite not found")
+    return d
+
+
+@app.get("/api/tests/{test_id}")
+def test_detail(test_id: str, repo: Repository = Depends(get_repo)):
+    d = repo.test_detail(test_id)
+    if not d:
+        raise HTTPException(404, "test not found")
+    return d
 
 
 @app.get("/api/runs")
-def runs(skill: str):
-    return repo().runs(skill)
+def runs(skill: str, repo: Repository = Depends(get_repo)):
+    return repo.runs(skill)
 
 
 @app.get("/api/runs/{run_id}")
-def run(run_id: str):
-    r = repo().run(run_id)
+def run(run_id: str, repo: Repository = Depends(get_repo)):
+    r = repo.run(run_id)
     if not r:
         raise HTTPException(404, "run not found")
     return r
 
 
 @app.get("/api/cases/{case_id}")
-def case(case_id: str):
-    c = repo().case(case_id)
+def case(case_id: str, repo: Repository = Depends(get_repo)):
+    c = repo.case(case_id)
     if not c:
         raise HTTPException(404, "case not found")
     return c
@@ -126,16 +189,25 @@ async def start_run(req: dict):
     kind = source.get("kind", "git")
     gen = req.get("generation") or {}
     device_required = bool((req.get("device") or {}).get("required", True))
+    suite_id = (req.get("suite") or {}).get("id") or "default"
+    suite_id = None if suite_id == "default" else suite_id
 
     s = SessionLocal()
     skill = s.scalars(select(models.Skill).where(models.Skill.name == skill_name)).first()
     if not skill:
         s.close()
         raise HTTPException(400, f"unknown skill: {skill_name}")
-    tests = s.scalars(select(models.Test).where(models.Test.skill_id == skill.id)).all()
+    repository = Repository(s)
+    try:
+        test_ids = repository.suite_test_ids(skill.id, suite_id)
+    except ValueError as e:
+        s.close()
+        raise HTTPException(400, str(e))
+    tests = s.scalars(select(models.Test).where(models.Test.id.in_(test_ids))).all() if test_ids else []
     if not tests:
         s.close()
-        raise HTTPException(400, f"no tests onboarded for {skill_name}")
+        raise HTTPException(400, f"no tests to run for {skill_name} (suite is empty)")
+    suite_label = repository.suite_name(suite_id)
 
     if kind == "upload":
         upload_id = source.get("upload_id")
@@ -154,6 +226,7 @@ async def start_run(req: dict):
     run = models.Run(id=run_id, skill_id=skill.id, source_kind=kind, version=version_label,
                      resolved_sha=resolved, model=gen.get("model", "claude-sonnet-5"),
                      effort=gen.get("effort", "low"), device_required=device_required,
+                     suite_id=suite_id, suite_label=suite_label,
                      status="running", started_at=datetime.utcnow(), device=executor.config.DEVICE_LABEL)
     s.add(run)
     for i, t in enumerate(tests):
@@ -176,7 +249,7 @@ def artifact(path: str):
 # ---- rendered view: markdown preview for .md, syntax-highlighted code for the rest ----
 _VIEW_CSS = """
   body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2328;background:#fff}
-  .backbar{max-width:860px;margin:0 auto;padding:16px 28px 0}
+  .backbar{max-width:860px;margin:0 auto;padding:16px 28px 0;display:flex;gap:14px}
   .backbar a{color:#0969da;text-decoration:none;font-size:13px;cursor:pointer}
   .backbar a:hover{text-decoration:underline}
   .doc{max-width:860px;margin:0 auto;padding:16px 28px 40px}
@@ -222,7 +295,7 @@ def view(path: str):
         css = fmt.get_style_defs(".highlight")
     html = (f"<!doctype html><html><head><meta charset='utf-8'><title>{f.name}</title>"
             f"<style>{_VIEW_CSS}{css}</style></head><body>"
-            f"<div class='backbar'><a onclick='history.back()'>← Back</a></div>"
+            f"<div class='backbar'><a href='/'>⌂ Home</a><a onclick='history.back()'>← Back</a></div>"
             f"<div class='doc'>{body}</div>{scripts}</body></html>")
     from fastapi.responses import HTMLResponse
     return HTMLResponse(html)
