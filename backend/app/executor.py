@@ -140,8 +140,21 @@ def _provision_git(profile: skills.SkillProfile, sha: str) -> tuple[list[list[st
     if not skill_dir.is_dir():
         import io
         import tarfile
-        p = subprocess.run(["git", "-C", str(SKILLS_REPO), "archive", sha, "--", f"skills/prod/{folder}"],
-                           capture_output=True)
+
+        def archive():
+            return subprocess.run(["git", "-C", str(SKILLS_REPO), "archive", sha, "--", f"skills/prod/{folder}"],
+                                  capture_output=True)
+        p = archive()
+        if p.returncode != 0:
+            # sha not reachable locally yet — e.g. a PR branch pushed after our last fetch
+            # (the local clone is a cache, not re-cloned per run). Fetch once and retry before failing.
+            # --all, not just origin: a run can be triggered against a commit that only exists
+            # on a fork remote (e.g. a PR-triggered run against a contributor's fork).
+            log.append(["m", "sha not found locally — fetching from all configured remotes"])
+            f = subprocess.run(["git", "-C", str(SKILLS_REPO), "fetch", "--all"], capture_output=True)
+            if f.returncode != 0:
+                raise RuntimeError(f"provision failed: fetch error: {f.stderr.decode(errors='replace').strip()}")
+            p = archive()
         if p.returncode != 0:
             raise RuntimeError(f"provision failed: {p.stderr.decode(errors='replace').strip()}")
         prefix = f"skills/prod/"
@@ -380,7 +393,7 @@ async def _run_case(case_id: str, run):
         try:
             profile = skills.get(run.skill_id)   # unregistered skill -> clean per-case fail, not a crash
             o = 0
-            plog, skill_dir = provision(profile, run.source_kind, run.resolved_sha)
+            plog, skill_dir = await asyncio.to_thread(provision, profile, run.source_kind, run.resolved_sha)
             _add_step(case_id, "Provision skill", o, "ok", plog); o += 1
 
             gstep = _start_step(case_id, "Generate app", o); o += 1
