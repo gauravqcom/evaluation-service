@@ -1,7 +1,11 @@
 # QIMSDK Skill Evaluation Service — Design Docs
 
-This folder is the **design home** for a greenfield service that evaluates the three
-Qualcomm IMSDK code-generation skills:
+This folder is the **original pre-implementation design archive** for a service that evaluates the
+three Qualcomm IMSDK code-generation skills. For the current implemented system, start with
+[`../design-v2/DESIGN.md`](../design-v2/DESIGN.md). Keep this archive for its deeper rationale,
+contracts, and illustrative mockups; it is not the current operational specification.
+
+The design covered these skills:
 
 - `qimsdk-gstreamer-app-builder` — generates `gst-launch` pipelines and native C sample apps
 - `qimsdk-cpp-app-builder` — generates C++ apps against the `qti::` SDK API

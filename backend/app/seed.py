@@ -18,8 +18,6 @@ STEPS = [
     ("Generate app", 38000, [["", "loaded skill qimsdk-python-app-builder (sonnet-5, effort=low)"],
         ["", "grounded on example qimsdk_test_object_detection_yolox_encode.py"],
         ["g", "wrote main.py, README.md"]]),
-    ("Verify artifact", 1000, [["", "running verify-python-app.sh"],
-        ["g", "PASS: qimsdk Python artifact checks passed"]]),
     ("Preflight (device, Mode P)", 4000, [["", "Linux iq-9075-evk aarch64 — Qualcomm Linux Reference Distro 2.1"],
         ["g", "qimsdk (Pipeline) importable"],
         ["g", "car_static.mp4 • yolox_quantized.tflite • yolov8.json present"],

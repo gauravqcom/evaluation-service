@@ -1,11 +1,11 @@
 # QIM SDK Skill Evaluator — Design
 
-Turns a prompt + a pinned skill version into runnable code, judges it, and records the verdict —
-repeatably, so a skill change can be measured.
+The evaluator turns a test prompt plus one pinned skill version into generated code, independent
+grading evidence, and a stored result.
 
-A **case** = one `(prompt × pinned skill version)`. A **run** = all cases for one skill at one
-commit. Cases produce evidence; runs compare versions. A case always produces a result — "generation
-failed" and "no device" are results, not gaps.
+- A **case** is one test prompt evaluated against one pinned skill version.
+- A **run** is the set of cases selected for one skill and one suite.
+- A case always finishes with visible evidence: success, failure, or an honest `skip`.
 
 ---
 
@@ -13,340 +13,241 @@ failed" and "no device" are results, not gaps.
 
 ```mermaid
 flowchart LR
-  portal["Dashboard"] --> RR(["RunRequest"])
-  pr["PR webhook (later)"] --> RR
-  RR --> ORCH["Orchestrator<br/>(deterministic)"]
-  ORCH --> PROV["Provision<br/>pinned skill"]
-  ORCH --> GEN["Generate<br/>(headless agent)"]
-  ORCH --> GRADE["Grade<br/>(scripts)"]
-  ORCH --> DB[("SQLite<br/>+ artifact files")]
-  GRADE -. "if device needed" .-> HUB["Device<br/>(deploy script)"]
-  DB --> UI["Dashboard + API"]
+  INPUT["Dashboard or GitHub PR"] --> API["FastAPI /api/runs"]
+  API --> EXEC["In-process executor"]
+  EXEC --> SKILL["Pinned skill"]
+  EXEC --> DEVICE["Device deploy script"]
+  EXEC --> STORE[("SQLite + artifact files")]
+  STORE --> UI["Dashboard / API"]
 ```
 
-Every trigger builds the **same `RunRequest`**; the orchestrator consumes only that and never knows
-the source — so a PR trigger is a later adapter, not a rewrite. The orchestrator is plain
-deterministic code (clone, fan out, grade, roll up) and delegates everything expensive, which is
-what keeps a 600-case run reproducible and debuggable. The **only** model call in the backbone is
-generation; grading uses the model solely to *read* code and *look* at a frame. The device is a
-capability reached through a narrow "run this, give me log + output" interface, not a subsystem this
-design owns.
+Both entry points call the same `POST /api/runs` endpoint. The dashboard calls it directly; the
+self-hosted GitHub Actions runner calls it for a PR commit. The executor receives a stored run and
+does not need to know who started it.
 
 ---
 
-## 2. The run pipeline (per case, ≤10 concurrent)
+## 2. Pipeline
 
 ```mermaid
 flowchart TD
-  P["Provision skill<br/>git @ pinned sha, or upload @ content hash"] --> G["Generate<br/>headless Agent SDK session"]
-  G --> V["Verify<br/>structure check"]
-  V --> S["Static grade<br/>extract facts → compare"]
-  S --> Dq{device<br/>required?}
-  Dq -- no --> R["Roll up"]
-  Dq -- yes --> DL["acquire device lock<br/>(one device, one case at a time)"]
-  DL --> D["Deploy & run<br/>(deploy script)"]
-  D --> O["Output check<br/>valid MP4"]
-  O --> F["Frame grade<br/>SSIM → model fallback"]
-  F --> R
-  R --> DB[("store: case, gates, telemetry")]
+  P["Provision pinned skill"] --> G["Generate app"]
+  G --> S["Static grade"]
+  S --> Q{"Device required?"}
+  Q -- no --> R["Store verdict"]
+  Q -- yes --> D["Deploy and run on device"]
+  D --> R
 ```
 
-Each stage shells out to a unit we already proved by hand (the builder skill's own verify script,
-the matching deploy mode) and writes a step row + a streamed log — new code is only orchestration,
-grading, storage, and the API. The cap of 10 concurrent sessions exists because the API throttles
-past that; more sessions buy retries, not throughput. Generation and static grading run fully in
-parallel up to that cap — neither touches the device. **Only the device stage is serialized**, via a
-lock per physical device: two cases can generate and grade at the same time, but only one at a time
-is ever mid-deploy on a given device, so concurrent cases can never race on the same hardware. A
-second device later is one more lock key, not a redesign.
+For each case, the executor:
 
-Generation is the one creative step; the agent loads *exactly* the pinned skill because provisioning
-resolves the skill's **source** first — either extracting a commit into a per-sha cache (git) or
-reading an already-extracted upload by its content hash — and points the agent at that one path
-either way, so two runs are genuinely comparable regardless of where the skill came from. If no
-device is required (or none is available) the device stages report `skip` — never a silent pass.
+1. **Provisions the skill.** A git source is extracted from its resolved commit into
+   `cache/skills/<sha8>/<skill-folder>/`; an uploaded source is read from
+   `uploads/<content-hash>/`. Both produce one absolute directory containing `SKILL.md`.
+2. **Generates the app.** A headless Claude Agent SDK session receives the absolute `SKILL.md` path
+   and writes only the profile's declared output files to the case work directory.
+3. **Static-grades the app.** The evaluator extracts element names with the profile's regex and
+   compares them with the golden element set. Missing required elements fail; extra non-plumbing
+   elements are warnings.
+4. **Optionally runs the device stage.** The matching deploy-mode runner deploys the artifact and
+   records `runs` and `output` gates. If the run does not require a device, or the profile has no
+   runner, these gates are `skip`.
+5. **Stores the result.** Steps, gates, generated files, device files, trajectory, duration, and
+   generation telemetry remain available through the API.
 
-**Per-skill, not Python-only.** Entry filenames, the verify script, and the element-extraction
-pattern are not hardcoded — they come from a **`SkillProfile`** (`app/skills.py`) keyed by skill id.
-This is independent of the skill's *source*: a `SkillProfile` says how to grade
-`qimsdk-python-app-builder`, whether this run's copy of it came from a pinned commit or an upload.
-The verify script is read from the resolved skill folder either way, so it reflects exactly what's
-under test. The device stage is a **registry** (deploy-mode → runner); a skill whose mode has no
-runner yet reports the device gates `skip`, never a false pass. Today only the Python builder
-(Mode P) has a profile and a runner; onboarding gst-launch (Mode A) or C/C++ (Mode C/D) means adding
-one profile entry each — no change to the pipeline above.
+The evaluator deliberately does **not** invoke a skill-provided verification script. A skill's
+internal checks and filenames remain its own concern. The evaluator owns only its independent
+evidence: static grading and, when requested, a device run.
+
+`MAX_CONCURRENCY` limits concurrent cases (default 10). Generation and static grading can run in
+parallel. A lock keyed by device label serializes only the device stage, preventing concurrent
+deploys to the same hardware.
+
+`SkillProfile` in `backend/app/skills.py` is the evaluator-owned contract for an onboarded skill:
+folder, expected output files, deploy mode, and element-extraction regex. Today the Python builder
+(Mode P) is onboarded. A profile without a registered device runner can still static-grade but
+reports device gates as `skip`.
 
 ---
 
 ## 3. Grading
 
-```mermaid
-flowchart TD
-  ART["generated artifact"] --> EX["LLM extracts facts<br/>element set, structure"]
-  GOLD["golden = data + captured output<br/>(not source)"] --> CMP
-  EX --> CMP["scripts decide"]
-  CMP --> g1["static: hallucination (vs real catalog)<br/>element match (vs golden)<br/>properties"]
-  DEV["device run"] --> g2["runs: reached PLAYING<br/>output: valid finalized MP4"]
-  OUTF["sampled frame"] --> g3["frame: SSIM vs golden<br/>→ model look if borderline / display"]
-  g1 --> VER["verdict: pass / fail / skip / incomplete"]
-  g2 --> VER
-  g3 --> VER
-```
+| Gate | Current evidence | Result |
+|---|---|---|
+| `static` | Regex-extracted element names compared with a test golden | `pass` or `fail` |
+| `runs` | Device result: did the app reach PLAYING? | `pass`, `fail`, or `skip` |
+| `output` | Device result: is the declared output valid and finalized? | `pass`, `fail`, or `skip` |
+| `frame` | Visual grading is not configured yet | always `skip` today |
 
-The generator writes different source every run, so comparing source is the wrong move — one
-correct answer has many forms, and a diff rewards look-alike-wrong code while failing
-correct-but-different code. What is stable is the **set of building blocks** and the **output when
-run**, so grading targets those. The LLM does only the open-ended part — *reading* messy code into a
-clean element list — and a **script** makes every pass/fail, so verdicts are reproducible and show a
-diff, not an opinion. Element match is on unique element *types*: a missing golden-core element
-fails; an extra is a warning (plumbing like `queue` ignored); hallucination is checked against the
-real plugin catalog, not the golden, so a valid artifact may legitimately use a real element the
-golden didn't. Output is compared by tolerance and perceptual similarity, never byte-for-byte —
-NPU float ordering and the hardware encoder are not bit-reproducible. The golden is stored as
-**facts + a captured output frame**, authored once from a human-verified run; element match proves
-"right ingredients," the device run proves "wired correctly," so both exist.
+A case passes only when `static` passes and the `runs` and `output` gates pass or are legitimately
+skipped. Source-code equality is not a grade: the generated artifact can be correct in more than
+one form.
 
 ---
 
-## 4. RunRequest (the contract)
+## 4. RunRequest
 
 ```jsonc
 {
-  "source":     { "kind": "portal | pr", "ref": "..." },   // provenance only; ignored for control
-  "skill":      { "name": "qimsdk-python-app-builder",     // which SkillProfile — unchanged by source
-                  "source": { "kind": "git", "ref": "<sha | branch | tag>" }
-                  //    or: { "kind": "upload", "upload_id": "<content-hash>", "filename": "..." }
-                },
-  "suite":      { "id": "default | suite-<id>" },           // which tests — "default" = every onboarded test
-  "prompts":    ["test_id", "..."],                         // the cases to run
+  "source": { "kind": "portal | pr" },   // informational only — not consumed today (see note)
+  "skill": {
+    "name": "qimsdk-python-app-builder",
+    "source": { "kind": "git", "ref": "<sha | branch | tag>" }
+    // or: { "kind": "upload", "upload_id": "<content-hash>", "filename": "..." }
+  },
+  "suite": { "id": "default | suite-<id>" },
   "generation": { "model": "claude-sonnet-5", "effort": "low" },
-  "device":     { "required": true }                        // false → runtime gates skip, not fail
+  "device": { "required": true }
 }
 ```
 
-The skills repo is service config, not a request field — the request names a *version*, not a place;
-a git ref is pinned to a concrete sha at run time so a casual "main" stays reproducible. **An
-uploaded skill is pinned the same way, just by content hash instead of a commit** — same
-immutability property, different source. Either way `skill.name` is unchanged: it selects the
-`SkillProfile` (grading rules, entry files, deploy mode), which never depends on where the skill's
-bytes came from — only *provisioning* branches on source kind, nothing downstream does. Model and
-effort default to sonnet-5 / low and are the axis you vary to compare generations. `suite.id`
-selects which tests fan out into cases; `"default"` is **virtual** — "every test for this skill" —
-never a stored row, so it can't go stale as tests are onboarded. Named suites are explicit, stored
-subsets, for when you want a smoke run instead of the full set.
+The skills repository is service configuration, not a request field. A git ref is resolved to a
+commit before the run starts; an upload is pinned by its content hash. `skill.name` selects the
+`SkillProfile`, independent of source. `default` is virtual and means every onboarded test for that
+skill; named suites are stored subsets.
+
+The top-level `source.kind` (portal vs. PR trigger origin) is **not read or persisted today** —
+`start_run()` ignores it, and `run.source_kind` instead records the *skill* source (`git`/`upload`).
+It is kept here as the deliberate trigger-decoupling contract (the executor never needs to know who
+started a run), and because the planned PR-comment/report-by-origin work (see
+[`progress/PLAN.md`](progress/PLAN.md) A2/A5) will need a persisted trigger origin added first.
 
 ---
 
-## 5. Data model
+## 5. Stored data and artifacts
 
-Structured, queryable state in **SQLite** (SQLAlchemy, behind a `Repository` seam → Postgres later);
-heavy immutable bytes on disk, referenced by path.
+SQLite holds queryable run state. Files stay on disk.
 
 ```mermaid
 erDiagram
   skill ||--o{ test : has
-  test  ||--o| golden : "reference"
-  skill ||--o{ run : "evaluated by"
-  skill ||--o{ suite : "groups tests for"
-  suite }o--o{ test : "names a subset of"
-  run   ||--o{ case : "fans out into"
-  test  ||--o{ case : "instance of"
-  case  ||--o{ gate_result : "graded by"
-  case  ||--o{ step : "pipeline stages"
+  skill ||--o{ suite : has
+  suite }o--o{ test : selects
+  skill ||--o{ run : evaluates
+  run ||--o{ case : contains
+  test ||--o{ case : defines
+  case ||--o{ gate_result : has
+  case ||--o{ step : records
 ```
 
-| Table | Key columns |
+| Record | Purpose |
 |---|---|
-| `skill` | id, name |
-| `test` | id, skill_id, slug, prompt_path |
-| `golden` | id, test_id, elements_json, properties_json, output_ref, frame_ref |
-| `suite` | id, skill_id, name — a named, explicit subset; the "default" suite (all tests) is **not** a row here, it's computed |
-| `suite_test` | suite_id, test_id — membership (many-to-many: a test can sit in several suites) |
-| `run` | id, skill_id, source_kind (git\|upload), version, resolved_sha, suite_id (null = default), suite_label, model, effort, device_required, status, started_at, finished_at, cost_usd, tokens_in, tokens_out |
-| `case` | id, run_id, test_id, status, verdict, artifact_dir, duration_ms |
-| `gate_result` | id, case_id, gate, status, evidence_json |
-| `step` | id, case_id, name, ord, status, duration_ms, log_ref |
+| `skill`, `test`, `golden` | The evaluator's onboarded test definitions and golden facts. |
+| `suite`, `suite_test` | Named test subsets. The default suite is computed, never stored. |
+| `run` | Requested and resolved source, suite label, generation settings, aggregate telemetry. |
+| `case` | One test's result, work directory, verdict, and duration. |
+| `gate_result`, `step` | Grading gates plus displayed pipeline logs. |
 
-Rule: anything you filter, sort, or aggregate on is a column; anything you only open is a file ref.
-Artifacts live at `runs/<run_id>/cases/<case_id>/`: the skill's own entry files (`SkillProfile.entry_files`
-— `main.py` + `README.md` for the Python builder today), `trajectory.ndjson`, and under `device-io/`:
-`output.mp4`, `device.log`, `result.json`. Uploaded skills live separately, at `uploads/<upload_id>/`
-(content-addressed, immutable), independent of any case's `artifact_dir`.
-
-`version`/`resolved_sha` are reused rather than duplicated per source kind: for `git` they hold the
-requested ref and the resolved commit; for `upload` they hold the uploaded filename and the
-content-hash `upload_id` — same two slots, same meaning ("what was asked for" / "what was actually
-pinned"), just a different kind of pin.
+Case artifacts live at `runs/<run_id>/cases/<case_id>/`: generated entry files and
+`trajectory.ndjson`, plus `device-io/` files when the device runs. Uploaded skills live separately
+at `uploads/<upload_id>/`.
 
 ---
 
-## 6. API
+## 6. API and UI
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/skills/upload` | Store an uploaded skill `.zip`, content-addressed → `{upload_id, filename}`. |
-| GET | `/api/suites?skill=` | List suites for a skill — `default` (virtual, all tests) first, then named subsets. |
-| POST | `/api/suites` | Create a named suite `{skill_id, name, test_ids}` → `{suite_id}`. |
-| DELETE | `/api/suites/{id}` | Delete a named suite (the virtual `default` id 400s — there's no row to delete). |
-| POST | `/api/runs` | Accept a `RunRequest`, create run + cases for the resolved suite, start the executor → `{run_id}`. |
-| GET | `/api/runs?skill=` | Runs list (newest first). |
-| GET | `/api/runs/{id}` | Run detail + its cases. |
-| GET | `/api/cases/{id}` | Gates, config, steps (with live log lines), artifact + trajectory refs. |
-| GET | `/api/skills`, `/api/tests?skill=` | Populate the New-run form. |
-| GET | `/view/{path}` | Rendered view — markdown preview for `.md`, syntax-highlighted code/logs. |
-| GET | `/artifacts/{path}` | Serve a stored file raw (e.g. `output.mp4` for the `<video>`). |
+| `GET` | `/api/skills`, `/api/tests?skill=` | Populate dashboard forms. |
+| `GET`, `POST`, `DELETE` | `/api/suites…` | List, create, and delete named suites. |
+| `POST` | `/api/skills/upload` | Store a zip by content hash. |
+| `POST` | `/api/runs` | Resolve a suite, create cases, and start the executor. |
+| `GET` | `/api/runs?skill=`, `/api/runs/{id}`, `/api/cases/{id}` | Read live run and case state. |
+| `GET` | `/view/{path}`, `/artifacts/{path}` | Render text or serve a raw artifact. |
 
-FastAPI (Python matches the scripts and the Agent SDK). The executor is in-process asyncio with a
-semaphore (`MAX_CONCURRENCY`, default 10) behind a `JobQueue` seam. **Live status is by polling:**
-the long stages (generate, device) append log lines to their `step` row as output arrives, and the
-UI re-fetches `/api/runs/{id}` and `/api/cases/{id}` every ~2.5s while a run is `running`. (SSE push
-is a later upgrade behind the same endpoints.)
+The dashboard is a hash-routed SPA:
+
+| URL | View |
+|---|---|
+| `#runs` | Runs for the selected skill. |
+| `#new` | Start a run with source, suite, model, effort, and device choice. |
+| `#run/{id}` | One run and its cases. |
+| `#case/{id}` | Prompt, files, artifacts, steps, and live logs. |
+| `#suites` | Default suite plus named subsets. |
+| `#help` | Status and gate definitions. |
+
+While a run is active, the dashboard polls the relevant run or case endpoint about every 2.5 seconds.
+The executor appends log lines to the step rows as work progresses. There is no separate job queue:
+FastAPI creates an `asyncio` task for the run; the executor's semaphore and device lock provide the
+current concurrency control.
 
 ---
 
-## 7. The UI — what it exposes
+## 7. GitHub PR trigger
 
-A single-page dashboard over the API. It is **hash-routed**, so every view has a shareable URL and
-back/forward work. There are three levels — **Runs → Run → Case** — plus a **Suites** tab for
-managing test suites and a **Help** tab that annotates one example. What each view shows, and the
-API calls behind it:
-
-| URL | View | Shows | API calls |
-|---|---|---|---|
-| `#runs` | Runs list | one row per run: `Run #n`, commit + suite, started (UTC), tests pass-rate, status | `GET /api/skills`, `GET /api/runs?skill=` |
-| `#suites` | Suites | `Default` (all tests, greyed if none onboarded) + named suites with test counts; create/delete | `GET /api/suites?skill=`, `GET /api/tests?skill=`, `POST`/`DELETE /api/suites` |
-| `#new` | New-run form | the `RunRequest` inputs: skill, **test suite**, a **source toggle** (pinned commit/ref vs upload a `.zip`), model, effort, device-required | `GET /api/suites?skill=`, `POST /api/skills/upload` (only if uploading), then `POST /api/runs` |
-| `#run/{id}` | Run detail | status badge, started (UTC) on the right, a **Details** dropdown (skill, suite, commit *or* uploaded filename, model, effort, device, cost, tokens, duration), and the per-test grid | `GET /api/runs/{id}` — re-polled every ~2.5s while running |
-| `#case/{id}` | Case detail | Prompt; Details (Input, Model, Labels, Output); Generated files (`main.py`, `README.md`); Output artifacts (video + `device.log`, `result.json`); the **Steps** console (live); an **agent trajectory** link | `GET /api/cases/{id}` (polled), then `GET /view/…` or `GET /artifacts/…mp4` on demand |
-| `#help` | Help | an annotated example — what each gate and field means | `GET /api/runs`, `/api/runs/{id}`, `/api/cases/{id}` |
-
-The run lifecycle, end to end — what actually happens when someone uses the site:
+A self-hosted GitHub Actions runner, connected to the device host, calls the same API as the
+dashboard:
 
 ```mermaid
 sequenceDiagram
-  actor User
-  participant UI as Dashboard (SPA)
+  actor Dev
+  participant GH as GitHub Actions
+  participant RUN as Self-hosted runner
   participant API as FastAPI
   participant EX as Executor
-  participant DEV as Device
 
-  User->>UI: open site
-  UI->>API: GET /api/skills
-  UI->>API: GET /api/runs?skill=py
-  API-->>UI: runs list
-
-  User->>UI: New run (model, effort, source, device)
-  opt uploading a skill instead of a pinned commit
-    UI->>API: POST /api/skills/upload (.zip)
-    API-->>UI: { upload_id }
+  Dev->>GH: push non-draft PR
+  GH->>RUN: matching job (runs-on: qim-device)
+  RUN->>API: POST /api/runs (PR head sha)
+  API->>EX: create asyncio run task
+  API-->>RUN: run_id
+  loop until complete
+    RUN->>API: GET /api/runs/{run_id}
   end
-  UI->>API: POST /api/runs {skill:{name, source:{git ref | upload_id}}, generation:{model,effort}, device:{required}}
-  API->>EX: start run (background)
-  API-->>UI: { run_id }
-
-  loop every ~2.5s while running
-    UI->>API: GET /api/runs/{run_id}
-    UI->>API: GET /api/cases/{case_id}
-    API-->>UI: status, gates, steps + live log lines
-  end
-
-  Note over EX,DEV: provision → generate → verify → static grade → device
-  EX->>DEV: deploy & run (Mode P)
-  EX-->>API: append step logs / write gates + result (live)
-
-  User->>UI: open an artifact
-  UI->>API: GET /view/…/main.py   (rendered / highlighted)
-  UI->>API: GET /artifacts/…/output.mp4   (raw video)
+  RUN->>GH: PR comment and status check
 ```
 
-The sequence intentionally omits internal helper calls — it's the flow a user can map directly to
-what they see on screen.
+The runner registration token is short-lived and used once. The installed runner retains its own
+identity in `.credentials`, `.credentials_rsaparams`, and `.runner`. A workflow-scoped
+`GITHUB_TOKEN` lets the workflow comment on the PR. The current runner-to-backend request relies on
+loopback-only trust and has no additional API authentication; this is suitable only for the current
+single-host setup.
+
+The proposed cheap PR suite, expensive release suite, and additional PR checks remain design work in
+[`PR_AUTOMATION.md`](PR_AUTOMATION.md); workflow files are not in this repository yet.
 
 ---
 
-## 8. Generation driver
+## 8. Agent SDK generation
 
-Python **Claude Agent SDK** (`pip install claude-agent-sdk`), headless — its `ResultMessage` returns
-the telemetry we store directly instead of scraping a CLI.
+The executor uses Python's `claude_agent_sdk`:
 
 ```python
-options = ClaudeAgentOptions(
-    model=run.model, effort=run.effort,         # effort: low|medium|high|xhigh|max
-    cwd=case_workdir,                            # agent writes main.py/README.md here (isolated)
-    allowed_tools=["Read","Write","Edit","Bash","Glob","Grep"],
-    permission_mode="bypassPermissions",         # headless: no human approval prompts
-    max_turns=GEN_MAX_TURNS, max_budget_usd=GEN_MAX_BUDGET_USD,   # from config
-    env=model_env(),                              # explicit qgenie auth — see §9
-)
-# the pinned skill is read by ABSOLUTE path: the prompt points the agent at
-# <cache>/<skill>/SKILL.md (extracted from the pinned commit). Explicit absolute output
-# paths + a short cache path avoid Windows MAX_PATH and the agent writing to the wrong dir.
-async for msg in query(prompt=prompt_with_skill_path, options=options): ...
+async for message in query(prompt=prompt, options=ClaudeAgentOptions(...)):
+    ...
 ```
 
-Store from `ResultMessage`: `num_turns`, `session_id`, `stop_reason`, and — for accurate cost/token
-accounting including cache tokens — **`model_usage`** (per-model `costUSD`, `inputTokens`,
-`outputTokens`, `cacheCreationInputTokens`, `cacheReadInputTokens`), summed across models. Auth goes
-through the qgenie proxy, passed explicitly via `env` (§9). The full streamed trajectory is written
-to `trajectory.ndjson` (surfaced as the "agent trajectory" link in the UI). Generation retries once
-on a transient process crash.
+The options set the requested model and effort, isolated case working directory, built-in file and
+shell tools, `bypassPermissions` for headless execution, and turn/budget limits. The model receives
+an absolute path to the exact pinned `SKILL.md`; it is not asked to discover a global skill. The
+executor stores trajectory events and Agent SDK token/cost telemetry from the result message.
 
 ---
 
 ## 9. Configuration
 
-All deployment-specific values live in **`backend/.env`** (gitignored), loaded by `app/config.py`.
-Nothing is hardcoded in the executor and nothing relies on ambient-env inheritance. Precedence:
-`.env` file → process environment → built-in default; an empty value falls through (so a blank
-token line defers to an exported one).
+`backend/.env` is gitignored. It provides service configuration with precedence:
+`.env` file → process environment → built-in default.
 
 | Key | Purpose |
 |---|---|
-| `ANTHROPIC_BASE_URL` | qgenie proxy base URL for all model calls |
-| `ANTHROPIC_AUTH_TOKEN` | qgenie token — **secret**, kept out of git; may be left blank to use the exported env var |
-| `SKILLS_REPO` | path to the skills repo (pinned per run) |
-| `DEPLOY_CWD` | folder holding `configs/.env` (device SSH creds) + the deploy scripts' working dir |
-| `DEVICE_LABEL` | display label for the target device |
-| `MAX_CONCURRENCY` | concurrent-case cap (the `JobQueue`/semaphore) |
-| `DEVICE_TIMEOUT_S` | watchdog: kill a hung device stage after this many seconds |
-| `GEN_MAX_TURNS`, `GEN_MAX_BUDGET_USD` | per-generation ceilings handed to the Agent SDK |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` | qgenie model endpoint and secret. The executor passes them explicitly to the Agent SDK. |
+| `SKILLS_REPO` | Local skills repository. |
+| `DEPLOY_CWD` | Deploy scripts and their separate `configs/.env`. |
+| `DEVICE_LABEL` | Display and lock key for the target device. |
+| `MAX_CONCURRENCY` | Concurrent-case limit. |
+| `DEVICE_TIMEOUT_S` | Device-run timeout. |
+| `GEN_MAX_TURNS`, `GEN_MAX_BUDGET_USD` | Per-generation Agent SDK limits. |
 
-The qgenie credentials are passed to the Agent SDK **explicitly** via its `env=` option
-(`config.model_env()`), so auth is declared, not inherited — if the token is missing the run fails
-with a clear auth error rather than silently using whatever was in the shell. Device SSH
-credentials stay in `DEPLOY_CWD/configs/.env` (consumed by the deploy scripts), kept separate from
-the eval backend's own config.
+Device SSH credentials remain in `DEPLOY_CWD/configs/.env`, separate from evaluator configuration.
 
 ---
 
-## 10. Build order
+## 10. Next work
 
-1. DB + models + `Repository` seam + artifact-store layout. ✅
-2. API over the DB, UI reading real data. ✅
-3. Executor: provision → generate → verify → static grade → roll up. ✅
-4. Device path (deploy script → runs/output gates, pull + store output) + live logs (polling). ✅
-5. Frame grade (SSIM / visual) + golden-authoring flow.
-
-Each later item fills one gate behind seams that already exist — never a reshaping of the core.
-
----
-
-## 11. Pending
-
-The core loop (generate → grade → persist → show) works for the Python skill end to end. Named next
-pieces, each an addition behind an existing seam:
-
-- **RBAC** — auth + roles (who may trigger runs, view results, manage tests/devices). None today —
-  single trusted user.
-- **Device setup / onboarding** — register a device, stage its models/labels/media, run a
-  capability + health check, mark it ready. Today one device, hand-configured via
-  `DEPLOY_CWD/configs/.env`.
-- **Test onboarding** — a **test-onboarding skill** that produces a test's `prompt.md` + `meta.json`
-  + golden reference, so adding a test doesn't require hand-authoring those files. (Suite
-  management itself — named, filterable subsets of tests, selectable on New Run — is built: §5–§7.)
-- **GitHub integration** — PR webhook → `RunRequest` (pinned to the PR head) + a status check posted
-  back to the PR. This is the payoff of trigger-decoupling. Today portal-only.
-
-Smaller, behind the same seams: a **build/smoke gate** (construct the pipeline before device to
-catch code errors cheaply), the **frame gate** (SSIM / visual review), the **C/C++ build workspace**
-(Mode C/D), a stronger **judge model**, and **Postgres** behind the `Repository` seam.
+1. Frame grading and a golden-authoring flow.
+2. Device setup/onboarding and health checks.
+3. More onboarded skills and deploy-mode runners.
+4. Test-onboarding automation for prompts and goldens.
+5. Authentication/roles before exposing the service beyond one trusted user.
+6. Production-scale storage/queue choices only when the in-process SQLite model stops fitting.

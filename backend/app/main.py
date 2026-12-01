@@ -20,11 +20,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import executor, models
+from . import config, executor, models
 from .db import SessionLocal, init_db
 from .repository import Repository
 
-REPO_ROOT = Path(__file__).resolve().parents[2]   # evaluation-service/
+REPO_ROOT = config.REPO
 UI_DIR = REPO_ROOT / "ui"
 
 app = FastAPI(title="QIM SDK Skill Evaluator")
@@ -72,7 +72,7 @@ def suites(skill: str, repo: Repository = Depends(get_repo)):
 
 
 @app.post("/api/suites")
-def create_suite(req: dict):
+def create_suite(req: dict, repo: Repository = Depends(get_repo)):
     skill_id = req.get("skill_id")
     name = (req.get("name") or "").strip()
     test_ids = req.get("test_ids") or []
@@ -80,28 +80,24 @@ def create_suite(req: dict):
         raise HTTPException(400, "name is required and must not be 'default'")
     if not test_ids:
         raise HTTPException(400, "a suite needs at least one test")
-    s = SessionLocal()
-    tests = s.scalars(select(models.Test).where(models.Test.id.in_(test_ids))).all()
+    tests = repo.s.scalars(select(models.Test).where(models.Test.id.in_(test_ids))).all()
     if len(tests) != len(set(test_ids)):
-        s.close()
         raise HTTPException(400, "one or more test_ids are unknown")
     suite_id = f"suite-{uuid.uuid4().hex[:8]}"
-    s.add(models.Suite(id=suite_id, skill_id=skill_id, name=name, tests=tests))
-    s.commit(); s.close()
+    repo.s.add(models.Suite(id=suite_id, skill_id=skill_id, name=name, tests=tests))
+    repo.s.commit()
     return {"suite_id": suite_id}
 
 
 @app.delete("/api/suites/{suite_id}")
-def delete_suite(suite_id: str):
+def delete_suite(suite_id: str, repo: Repository = Depends(get_repo)):
     if suite_id == "default":
         raise HTTPException(400, "the default suite isn't a stored row — nothing to delete")
-    s = SessionLocal()
-    suite = s.get(models.Suite, suite_id)
+    suite = repo.s.get(models.Suite, suite_id)
     if not suite:
-        s.close()
         raise HTTPException(404, "suite not found")
-    s.delete(suite)
-    s.commit(); s.close()
+    repo.s.delete(suite)
+    repo.s.commit()
     return {"ok": True}
 
 
@@ -146,7 +142,7 @@ def case(case_id: str, repo: Repository = Depends(get_repo)):
 # Content-addressed (sha256 of the zip bytes) so an identical re-upload reuses storage and the
 # id is itself proof of what's inside — same immutability property a git sha gives the pinned path.
 # Validated just enough to fail fast (valid zip, SKILL.md present); whether the skill is actually
-# good is left to the pipeline's existing verify/grade gates, not a second judgment call here.
+# good is left to the pipeline's existing grade gates, not a second judgment call here.
 @app.post("/api/skills/upload")
 async def upload_skill(file: UploadFile = File(...)):
     data = await file.read()
@@ -183,55 +179,54 @@ async def upload_skill(file: UploadFile = File(...)):
 
 # ---- start a run: create run + cases from the RunRequest, launch the executor ----
 @app.post("/api/runs")
-async def start_run(req: dict):
-    skill_name = (req.get("skill") or {}).get("name")
-    source = (req.get("skill") or {}).get("source") or {}
+async def start_run(req: dict, repo: Repository = Depends(get_repo)):
+    skill_request = req.get("skill") or {}
+    skill_name = skill_request.get("name")
+    source = skill_request.get("source") or {}
     kind = source.get("kind", "git")
     gen = req.get("generation") or {}
     device_required = bool((req.get("device") or {}).get("required", True))
-    suite_id = (req.get("suite") or {}).get("id") or "default"
-    suite_id = None if suite_id == "default" else suite_id
+    suite_id = (req.get("suite") or {}).get("id")
+    suite_id = None if suite_id in (None, "default") else suite_id
 
-    s = SessionLocal()
-    skill = s.scalars(select(models.Skill).where(models.Skill.name == skill_name)).first()
+    skill = repo.s.scalars(select(models.Skill).where(models.Skill.name == skill_name)).first()
     if not skill:
-        s.close()
         raise HTTPException(400, f"unknown skill: {skill_name}")
-    repository = Repository(s)
     try:
-        test_ids = repository.suite_test_ids(skill.id, suite_id)
+        suite_label, tests = repo.resolve_suite(skill.id, suite_id)
     except ValueError as e:
-        s.close()
         raise HTTPException(400, str(e))
-    tests = s.scalars(select(models.Test).where(models.Test.id.in_(test_ids))).all() if test_ids else []
     if not tests:
-        s.close()
         raise HTTPException(400, f"no tests to run for {skill_name} (suite is empty)")
-    suite_label = repository.suite_name(suite_id)
+    model = gen.get("model", "claude-sonnet-5")
+    effort = gen.get("effort", "low")
+    if not model:
+        raise HTTPException(400, "generation model is required")
+    if effort not in {"low", "medium", "high", "xhigh", "max"}:
+        raise HTTPException(400, f"unsupported effort: {effort}")
 
     if kind == "upload":
         upload_id = source.get("upload_id")
         if not upload_id or not (executor.UPLOADS / upload_id / "SKILL.md").is_file():
-            s.close()
             raise HTTPException(400, f"unknown or invalid upload: {upload_id}")
-        version_label = source.get("filename") or upload_id
-        resolved = upload_id
+        version_label, resolved = source.get("filename") or upload_id, upload_id
     else:
-        version_label = source.get("ref") or (req.get("skill") or {}).get("version") or "HEAD"
-        rp = subprocess.run(f'git -C "{executor.SKILLS_REPO}" rev-parse {version_label}',
-                            shell=True, capture_output=True, text=True)
+        version_label = source.get("ref") or skill_request.get("version") or "HEAD"
+        rp = await asyncio.to_thread(
+            subprocess.run, ["git", "-C", str(executor.SKILLS_REPO), "rev-parse", version_label],
+            capture_output=True, text=True,
+        )
         resolved = rp.stdout.strip() if rp.returncode == 0 else version_label
 
     run_id = f"run-{skill.id}-{uuid.uuid4().hex[:6]}"
     run = models.Run(id=run_id, skill_id=skill.id, source_kind=kind, version=version_label,
-                     resolved_sha=resolved, model=gen.get("model", "claude-sonnet-5"),
-                     effort=gen.get("effort", "low"), device_required=device_required,
+                     resolved_sha=resolved, model=model, effort=effort, device_required=device_required,
                      suite_id=suite_id, suite_label=suite_label,
                      status="running", started_at=datetime.utcnow(), device=executor.config.DEVICE_LABEL)
-    s.add(run)
-    for i, t in enumerate(tests):
-        s.add(models.Case(id=f"case-{run_id}-{i}", run_id=run_id, test_id=t.id, status="pending"))
-    s.commit(); s.close()
+    repo.s.add(run)
+    repo.s.add_all(models.Case(id=f"case-{run_id}-{i}", run_id=run_id, test_id=t.id, status="pending")
+                   for i, t in enumerate(tests))
+    repo.s.commit()
 
     asyncio.create_task(executor.run_executor(run_id))
     return {"run_id": run_id}

@@ -1,6 +1,10 @@
-"""Phase-3 executor: provision → generate → verify → static grade → device → roll up.
+"""Phase-3 executor: provision → generate → static grade → device → roll up.
 
-Reuses the proven units (python-app-builder skill, verify-python-app.sh, deploy_mode_p.py).
+Reuses the proven units (python-app-builder skill, deploy_mode_p.py). Deliberately does not
+re-invoke a skill's own verify script — that's the skill's internal business, and our own
+static grade + real device run are a more direct, more trustworthy signal of correctness than
+a skill-provided structural lint script (one of which had already caused false failures this
+project had to go fix by editing the skill's own internals — see git history).
 Writes step/gate/case/run rows live so the UI reflects progress. One isolated workdir per case.
 """
 from __future__ import annotations
@@ -8,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from datetime import datetime
@@ -26,6 +31,7 @@ DEPLOY_CWD = config.DEPLOY_CWD                               # holds configs/.en
 SEM = asyncio.Semaphore(config.MAX_CONCURRENCY)              # caps concurrent cases (generation/grading)
 
 PLUMBING = {"queue", "capsfilter", "identity", "tee"}
+STAGES = skills.STAGES
 
 # One lock per physical device, keyed by device label. Generation and static grading stay
 # fully parallel (SEM above) — only the device stage itself is serialized, and only against
@@ -109,7 +115,7 @@ def provision(profile: skills.SkillProfile, source_kind: str, source_ref: str) -
     contract either way (log lines + an absolute path containing SKILL.md + references/):
       - "git":    source_ref is a resolved commit sha — extract from the pinned skills repo.
       - "upload": source_ref is a content-hash upload_id — already extracted at upload time.
-    Nothing downstream (generate/verify/static_grade) knows or cares which kind it got.
+    Nothing downstream (generate/static_grade) knows or cares which kind it got.
     """
     if source_kind == "upload":
         return _provision_upload(source_ref)
@@ -129,9 +135,9 @@ def _provision_git(profile: skills.SkillProfile, sha: str) -> tuple[list[list[st
 
     Short path (sha[:8], no skills/prod/ nesting) keeps the long pipeline-cache filenames
     under Windows' 260-char limit. The agent reads the skill from this shared cache by
-    absolute path — no deep per-case copy. Everything the run needs (SKILL.md, references/,
-    and the verify script) comes from this pinned extraction, never the live working tree —
-    so two runs at different commits see genuinely different skill behavior, including verify.
+    absolute path — no deep per-case copy. Everything the run needs (SKILL.md, references/)
+    comes from this pinned extraction, never the live working tree — so two runs at
+    different commits see genuinely different skill behavior.
     """
     folder = profile.folder
     dest = CACHE / sha[:8]
@@ -185,56 +191,52 @@ async def generate(prompt_text: str, skill_dir: Path, workdir: Path, model: str,
             f"Write EXACTLY these files, at these absolute paths — do NOT create any subfolder, "
             f"and do NOT write anywhere else:\n{entry_list}\n"
             f"Do not modify the skill folder.\n\n--- PROMPT ---\n{prompt_text}")
-    opts = ClaudeAgentOptions(model=model, effort=effort, cwd=str(workdir),
-                              allowed_tools=["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
-                              permission_mode="bypassPermissions",
-                              include_partial_messages=False,
+    tools = ["Read", "Write", "Edit", "Bash", "Glob", "Grep"]
+    opts = ClaudeAgentOptions(model=model, effort=effort, cwd=str(workdir), tools=tools,
+                              strict_mcp_config=True, permission_mode="bypassPermissions",
+                              setting_sources=[], include_partial_messages=False,
                               max_turns=config.GEN_MAX_TURNS, max_budget_usd=config.GEN_MAX_BUDGET_USD,
-                              env=config.model_env())   # explicit qgenie auth (not ambient inheritance)
+                              env=config.model_env())   # explicit qgenie auth; no ambient settings
     lines, tele = [], {}
     def emit(line):           # append to the live step as the agent works
         lines.append(line)
         if step_id is not None:
             _append_step(step_id, [line])
-    traj = (workdir / "trajectory.ndjson").open("w", encoding="utf-8")
-    async for m in query(prompt=full, options=opts):
-        t = type(m).__name__
-        if t == "AssistantMessage":
-            for b in m.content:
-                if hasattr(b, "text") and b.text.strip():
-                    emit(["", b.text.strip()[:160]])
-                    traj.write(json.dumps({"type": "assistant", "text": b.text}, default=str) + "\n")
-                elif type(b).__name__ == "ToolUseBlock":
-                    emit(["m", f"· {b.name} {json.dumps(b.input)[:80]}"])
-                    traj.write(json.dumps({"type": "tool_use", "name": b.name, "input": b.input}, default=str) + "\n")
-        elif t == "UserMessage":
-            traj.write(json.dumps({"type": "tool_result", "content": str(getattr(m, "content", ""))[:4000]}, default=str) + "\n")
-        elif t == "ResultMessage":
-            # model_usage is the accurate accounting (covers cache + subagents); sum across models.
-            mu = getattr(m, "model_usage", None) or {}
-            cost = tin = tout = cache = 0
-            for u in mu.values():
-                cost += u.get("costUSD") or 0
-                tin += u.get("inputTokens") or 0
-                tout += u.get("outputTokens") or 0
-                cache += (u.get("cacheCreationInputTokens") or 0) + (u.get("cacheReadInputTokens") or 0)
-            if not mu:  # fallback
-                cost = getattr(m, "total_cost_usd", 0) or 0
-            tele = {"cost": cost, "turns": getattr(m, "num_turns", None),
-                    "session": getattr(m, "session_id", None), "stop": getattr(m, "subtype", None),
-                    "tin": tin, "tout": tout, "cache": cache}
-            emit(["g", f"done: {tele['turns']} turns, ${cost:.3f} "
-                       f"({tin + cache} in / {tout} out tokens)"])
-    traj.close()
+    with (workdir / "trajectory.ndjson").open("w", encoding="utf-8") as traj:
+        async for m in query(prompt=full, options=opts):
+            t = type(m).__name__
+            if t == "AssistantMessage":
+                for b in m.content:
+                    if hasattr(b, "text") and b.text.strip():
+                        emit(["", b.text.strip()[:160]])
+                        traj.write(json.dumps({"type": "assistant", "text": b.text}, default=str) + "\n")
+                    elif type(b).__name__ == "ToolUseBlock":
+                        emit(["m", f"· {b.name} {json.dumps(b.input)[:80]}"])
+                        traj.write(json.dumps({"type": "tool_use", "name": b.name, "input": b.input}, default=str) + "\n")
+            elif t == "UserMessage":
+                traj.write(json.dumps({"type": "tool_result", "content": str(getattr(m, "content", ""))[:4000]}, default=str) + "\n")
+            elif t == "ResultMessage":
+                # model_usage is the accurate accounting (covers cache + subagents); sum across models.
+                mu = getattr(m, "model_usage", None) or {}
+                cost = tin = tout = cache = 0
+                for u in mu.values():
+                    cost += u.get("costUSD") or 0
+                    tin += u.get("inputTokens") or 0
+                    tout += u.get("outputTokens") or 0
+                    cache += (u.get("cacheCreationInputTokens") or 0) + (u.get("cacheReadInputTokens") or 0)
+                if not mu:  # fallback
+                    cost = getattr(m, "total_cost_usd", 0) or 0
+                failed = bool(getattr(m, "is_error", False))
+                stop = getattr(m, "subtype", None)
+                tele = {"cost": cost, "turns": getattr(m, "num_turns", None),
+                        "session": getattr(m, "session_id", None), "stop": stop,
+                        "tin": tin, "tout": tout, "cache": cache, "failed": failed}
+                state = "failed" if failed else "done"
+                emit(["r" if failed else "g", f"{state}: {tele['turns']} turns, ${cost:.3f} "
+                                               f"({tin + cache} in / {tout} out tokens; {stop})"])
+                if failed:
+                    raise RuntimeError(f"Agent SDK ended with {stop}: {getattr(m, 'errors', None) or 'no detail'}")
     return lines, tele
-
-
-def verify(workdir: Path, skill_dir: Path, profile: skills.SkillProfile) -> tuple[str, list[list[str]]]:
-    script = skill_dir / "references" / profile.verify_script   # pinned, not the live working tree
-    p = subprocess.run(["bash", str(script), str(workdir)], capture_output=True, text=True)
-    out = (p.stdout + p.stderr).strip().splitlines()[-4:]
-    ok = p.returncode == 0
-    return ("ok" if ok else "fail"), [["g" if ok else "r", l] for l in out]
 
 
 def extract_elements(entry_file: Path, profile: skills.SkillProfile) -> dict:
@@ -248,9 +250,9 @@ def extract_elements(entry_file: Path, profile: skills.SkillProfile) -> dict:
 def static_grade(workdir: Path, golden_elems: dict, profile: skills.SkillProfile) -> tuple[str, dict, list[list[str]]]:
     got = extract_elements(workdir / profile.primary_entry, profile)
     gset = set(got["imsdk"]) | set(got["opensource"])
-    core = (set(golden_elems.get("imsdk", [])) | set(golden_elems.get("opensource", []))) - PLUMBING
-    missing = sorted(core - gset)
-    extra = sorted(gset - (set(golden_elems.get("imsdk", [])) | set(golden_elems.get("opensource", []))) - PLUMBING)
+    golden = set(golden_elems.get("imsdk", [])) | set(golden_elems.get("opensource", []))
+    missing = sorted((golden - PLUMBING) - gset)
+    extra = sorted(gset - golden - PLUMBING)
     status = "fail" if missing else "pass"
     lines = [["g" if not missing else "r", f"elements: {len(gset)} found"]]
     if missing:
@@ -260,14 +262,8 @@ def static_grade(workdir: Path, golden_elems: dict, profile: skills.SkillProfile
     return status, {"extracted": got, "missing": missing, "extra": extra}, lines
 
 
-def _device_env() -> dict:
-    env = {}
-    for line in (DEPLOY_CWD / "configs" / ".env").read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
-    return env
+def _device_env() -> dict[str, str]:
+    return config.read_env_file(DEPLOY_CWD / "configs" / ".env")
 
 
 def device_clean(output_files: list[str]) -> None:
@@ -281,9 +277,8 @@ def device_clean(output_files: list[str]) -> None:
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     c.connect(e["DEVICE_IP"], username=e["DEVICE_USER"], password=e["DEVICE_PASSWORD"], timeout=15)
     try:
-        for p in output_files:
-            _, out, _ = c.exec_command(f"rm -f '{p}'")
-            out.channel.recv_exit_status()   # wait for completion
+        _, out, _ = c.exec_command("rm -f " + " ".join(shlex.quote(p) for p in output_files))
+        out.channel.recv_exit_status()   # one SSH command, regardless of output-file count
     finally:
         c.close()
 
@@ -292,7 +287,9 @@ DEVICE_TIMEOUT_S = config.DEVICE_TIMEOUT_S   # hard cap so a hung deploy fails l
 
 # deploy-mode -> runner. Mode A (gst-launch, no build) is the natural next addition — same
 # shape as Mode P, swap deploy_mode_p.py for deploy_mode_a.py. Modes C/D (C/C++) additionally
-# need the build-workspace stage before a runner here makes sense (see DESIGN.md §11 Pending).
+# need the build-workspace stage wired in before a runner here makes sense (deploy_mode_{a,c,d}.py
+# and workspace_setup_{c,d}.py already exist under the qimsdk-deploy skill's references/; see the
+# C1 phase in design-v2/progress/PLAN.md and the deferred items in design-v2/progress/STATUS.md).
 DEVICE_RUNNERS: dict[str, "callable"] = {}
 
 
@@ -394,9 +391,9 @@ async def _run_case(case_id: str, run):
             profile = skills.get(run.skill_id)   # unregistered skill -> clean per-case fail, not a crash
             o = 0
             plog, skill_dir = await asyncio.to_thread(provision, profile, run.source_kind, run.resolved_sha)
-            _add_step(case_id, "Provision skill", o, "ok", plog); o += 1
+            _add_step(case_id, STAGES[0], o, "ok", plog); o += 1
 
-            gstep = _start_step(case_id, "Generate app", o); o += 1
+            gstep = _start_step(case_id, STAGES[1], o); o += 1
             # generation goes through a remote model process; retry once on a transient crash
             glines, tele = [], {}
             for attempt in (1, 2):
@@ -423,15 +420,12 @@ async def _run_case(case_id: str, run):
             if not gen_ok:
                 raise RuntimeError(f"generation produced no {primary} in the workdir")
 
-            vstatus, vlines = await asyncio.to_thread(verify, workdir, skill_dir, profile)
-            _add_step(case_id, "Verify artifact", o, vstatus, vlines); o += 1
-
             sstatus, sev, slines = static_grade(workdir, golden_elems, profile)
-            _add_step(case_id, "Static grade", o, sstatus, slines); o += 1
-            _add_gate(case_id, "static", "pass" if (sstatus == "pass" and vstatus == "ok") else "fail", sev)
+            _add_step(case_id, STAGES[2], o, sstatus, slines); o += 1
+            _add_gate(case_id, "static", "pass" if sstatus == "pass" else "fail", sev)
 
             if run.device_required:
-                dstep = _start_step(case_id, "Device (deploy & run)", o); o += 1
+                dstep = _start_step(case_id, STAGES[3], o); o += 1
                 lock = _device_lock(config.DEVICE_LABEL)
                 if lock.locked():
                     _append_step(dstep, [["m", "waiting for the device — another case is using it"]])

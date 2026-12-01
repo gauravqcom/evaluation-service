@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub integration — auth, queue, dispatch</title>
+<style>
+  :root{--ink:#1f2328;--mut:#656d76;--line:#d1d9e0;--bg:#fff;--hov:#f6f8fa;--blue:#0969da;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:800px;margin:0 auto;padding:30px 28px 70px}
+  a{color:var(--blue)}
+  h1{font-size:18px;margin:0 0 6px}
+  h2{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);
+    margin:28px 0 10px;border-bottom:1px solid var(--line);padding-bottom:6px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:var(--hov);font-weight:600}
+  code{font-family:var(--mono);font-size:12.5px;background:var(--hov);padding:1px 5px;border-radius:4px}
+  pre{background:var(--hov);border:1px solid var(--line);border-radius:6px;padding:12px 14px;
+    overflow:auto;font-family:var(--mono);font-size:12.5px;margin:0 0 10px}
+  pre code{background:none;padding:0}
+  .note{background:#fff8c5;border:1px solid #d4a72c;border-radius:6px;padding:10px 14px;font-size:13px}
+
+  .tabs{display:flex;gap:4px;margin:20px 0 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .tab{font:inherit;font-size:13px;font-weight:500;border:none;background:none;cursor:pointer;
+    padding:9px 14px;color:var(--mut);border-bottom:2px solid transparent}
+  .tab.active{color:var(--ink);border-bottom-color:var(--blue)}
+  .tab:hover{color:var(--ink)}
+  .panel{display:none;padding-top:20px}
+  .panel.active{display:block}
+  .sofar{font-size:13.5px;margin:0 0 20px;padding:10px 14px;background:var(--hov);
+    border-radius:6px;border:1px solid var(--line)}
+  .sofar b{background:#fff3b0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>GitHub integration — auth, queue, dispatch</h1>
+  <p style="color:var(--mut);margin:0 0 4px">Every name below is a real, specific thing — checked against the actual files/tokens on this machine, not described in general terms.</p>
+  <p style="margin:12px 0 0"><a href="blocks.html">← Agent SDK basic blocks</a> · <a href="architecture-overview.html">Evaluator system flow</a></p>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="t0">0. Setup</button>
+    <button class="tab" data-tab="t1">1. Runner identity</button>
+    <button class="tab" data-tab="t2">2. Job queue</button>
+    <button class="tab" data-tab="t3">3. Workflow → backend</button>
+    <button class="tab" data-tab="t4">4. Workflow → PR</button>
+    <button class="tab" data-tab="t5">5. My PAT</button>
+  </div>
+
+  <!-- ===== 0 ===== -->
+  <div id="t0" class="panel active">
+    <p class="sofar">So far: <b>the runner software gets installed and registered to one specific repo, using your own already-logged-in GitHub account</b></p>
+
+    <h2>Whose identity is this</h2>
+    <p>Yours — not a separate bot account. Your machine already had a GitHub login cached (account
+    <code>gauravqcom</code>) from sometime before this conversation. Nobody signed in during setup — the
+    already-cached login just got read and reused.</p>
+
+    <h2>The 5 real steps</h2>
+    <table>
+      <tr><th>1. Download</th><td>the runner zip, straight from GitHub's public releases page. No login — it's a public file.</td></tr>
+      <tr><th>2. Unzip</th><td>still nothing to do with auth. Just files on disk now.</td></tr>
+      <tr><th>3. Ask for a registration token</th><td>for one specific repo (<code>gauravqcom/imsdk-skills</code>). <b>This step needs a login</b> — GitHub only hands this out to someone with admin rights on that repo. Used your already-cached login, no sign-in prompt.</td></tr>
+      <tr><th>4. Register</th><td>feed that token into <code>config.cmd</code>. This is the moment this machine becomes permanently tied to that repo.</td></tr>
+      <tr><th>5. Start</th><td><code>run.cmd</code> — from here on, no login involved at all. It uses its own identity from step 4.</td></tr>
+    </table>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant Setup as Setup (this session)
+  participant GH as GitHub
+  participant Disk as actions-runner folder (your machine)
+  Note over Setup,GH: steps 1-2 - no login needed at all
+  Setup->>GH: download runner zip (public file)
+  GH-->>Setup: zip
+  Setup->>Disk: unzip
+  Note over Setup,GH: step 3 - needs a login, used your already-cached account
+  Setup->>GH: request a registration token for gauravqcom/imsdk-skills
+  GH-->>Setup: runner registration token (~1hr, single-use)
+  Note over Setup,Disk: step 4 - the actual registration moment
+  Setup->>Disk: config.cmd --token &lt;token&gt;
+  Disk->>GH: exchange token for a permanent identity
+  GH-->>Disk: registered - this machine is now trusted for this repo
+  Note over Disk: step 5 - no login needed, ever again, for this
+  Disk->>Disk: run.cmd starts, polls using its own identity</pre>
+
+    <h2>Is this how production does it?</h2>
+    <table>
+      <tr><th>The layering itself</th><td><b>yes, universal.</b> Personal/admin login mints a short-lived
+        token → token creates a separate, permanent identity that never needs that login again. Same
+        everywhere, prod or not.</td></tr>
+      <tr><th>The specific credential we used</th><td><b>no, shortcut only.</b> We used a personal account's
+        token with way more power than needed (<code>admin:enterprise</code>, <code>delete_repo</code>, etc.)
+        just to mint one registration token. Fine for a quick setup, not something to keep in production.</td></tr>
+      <tr><th>Small-scale prod</th><td>an admin clicks "New self-hosted runner" in the GitHub UI — same
+        mechanism, through a button, no broad personal token involved.</td></tr>
+      <tr><th>Real-scale prod</th><td>an automated system registers/deregisters runners using a
+        <b>GitHub App's</b> own credentials — a scoped, non-human identity built for this — never a person's
+        login.</td></tr>
+    </table>
+  </div>
+
+  <!-- ===== 1 ===== -->
+  <div id="t1" class="panel">
+    <p class="sofar">Setup done (tab 0) → so far: <b>the runner's own standing identity</b>, created once via a short-lived registration token</p>
+
+    <h2>The two things involved, by name</h2>
+    <table>
+      <tr><th>Runner registration token</th><td>a random string GitHub mints on demand. Lives ~1 hour. Single-use —
+        dead the moment it's consumed. Not a login, not reusable. (Where it comes from: tab 5.)</td></tr>
+      <tr><th>The runner's own identity</th><td>created by consuming that token. Lives forever after, until you
+        re-register. Three real files, written into the <code>actions-runner</code> folder:</td></tr>
+    </table>
+    <table>
+      <tr><th>File</th><th>Size</th><th>What it holds</th></tr>
+      <tr><td><code>.credentials</code></td><td>275 bytes</td><td>the runner's standing identity — used for every future poll</td></tr>
+      <tr><td><code>.credentials_rsaparams</code></td><td>1894 bytes</td><td>RSA key material paired with it, for securely talking to GitHub</td></tr>
+      <tr><td><code>.runner</code></td><td>399 bytes</td><td>metadata — registered name (<code>qim-device</code>), which repo it belongs to</td></tr>
+    </table>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant Setup as Setup step (one-time)
+  participant GH as GitHub
+  participant R as actions-runner folder
+  Setup->>GH: POST .../actions/runners/registration-token
+  GH-->>Setup: runner registration token (~1hr, single-use)
+  Setup->>R: config.cmd --token &lt;that token&gt;
+  R->>GH: exchange the token for a permanent identity
+  GH-->>R: registered as "qim-device"
+  R->>R: writes .credentials, .credentials_rsaparams, .runner
+  Note over Setup,GH: the registration token is now dead
+  loop forever, until re-registered
+    R->>GH: poll for jobs, using .credentials
+  end</pre>
+  </div>
+
+  <!-- ===== 2 — NEW: job queue ===== -->
+  <div id="t2" class="panel">
+    <p class="sofar">Setup done (tab 0) → runner identity (tab 1) + <b>the job queue — how a push turns into a job, and how the runner finds it</b></p>
+
+    <h2>What this is</h2>
+    <p>Two independent things happen, not one. <b>GitHub</b> decides a job needs to exist and puts it in a
+    queue. <b>The runner</b> separately, continuously asks "is anything queued for me?" — nobody pushes the
+    job to it. It has to go ask.</p>
+
+    <h2>The real sequence</h2>
+    <table>
+      <tr><th>1. Trigger</th><td>a push lands on a non-draft PR, matching <code>eval.yml</code>'s
+        <code>on: pull_request</code></td></tr>
+      <tr><th>2. Queued job created</th><td>GitHub creates a job, tagged with the label from
+        <code>runs-on: qim-device</code>. It just sits there, waiting. Nothing has happened on your
+        machine yet.</td></tr>
+      <tr><th>3. Runner polls</th><td>the already-registered runner (tab 1) has been asking, in a loop,
+        the whole time — <i>before</i> this PR even existed: "anything queued for label
+        <code>qim-device</code>?" This loop never stops; it's not started by a PR.</td></tr>
+      <tr><th>4. Claim</th><td>the next time it asks, GitHub hands it this one job and marks it
+        claimed. If a second runner shared that label, it could never grab the same job — one job,
+        one runner, no duplicates.</td></tr>
+      <tr><th>5. Download + run</th><td>the runner pulls the actual steps — the pinned version of
+        <code>eval.yml</code> at that exact commit — and executes them locally.</td></tr>
+      <tr><th>6. Report back</th><td>logs stream to GitHub live (what you see in the Actions tab); at
+        the end it reports done/failed, then goes straight back to step 3's loop.</td></tr>
+    </table>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant Dev as Developer
+  participant GH as GitHub
+  participant Q as Job queue (GitHub-side)
+  participant R as Runner (already registered, tab 1)
+
+  loop runner polls continuously, started long before any PR
+    R->>GH: anything queued for label "qim-device"?
+  end
+  Dev->>GH: push to a non-draft PR
+  GH->>GH: matches eval.yml's "on: pull_request"
+  GH->>Q: create a queued job, labeled "qim-device"
+  R->>GH: (next poll) anything queued?
+  Q-->>GH: yes - one job waiting
+  GH-->>R: here's your job (now claimed - no other runner can take it)
+  R->>GH: download the job's steps (pinned eval.yml at this commit)
+  Note over R: runs the steps locally
+  R->>GH: stream logs as it runs
+  R->>GH: report done / failed
+  loop back to polling
+    R->>GH: anything queued?
+  end</pre>
+
+    <div class="note">What happens if a second PR pushes while the first job is still running: it just
+    waits in the queue. One runner = one job at a time, automatically — no code needed for that. If you ever
+    added a second runner sharing the same device, you'd additionally want GitHub's <code>concurrency:</code>
+    setting in the workflow, so two jobs can't both try to touch the one physical device at once — a separate,
+    optional feature on top of this basic queueing.</div>
+  </div>
+
+  <!-- ===== 3 ===== -->
+  <div id="t3" class="panel">
+    <p class="sofar">Setup done (tab 0) → runner identity (tab 1) → job claimed from the queue (tab 2) → <b>workflow → backend call, no credential at all</b></p>
+
+    <h2>What this is</h2>
+    <p>Once the runner is executing the claimed job's steps, one of them calls our own backend:
+    <code>POST /api/runs</code>. This has nothing to do with GitHub anymore — it's the runner's machine
+    talking to a web server, on the same machine. No token is attached, named, or checked.</p>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant R as Runner job (bash step)
+  participant B as Backend (FastAPI, same machine, port 8000)
+  R->>B: POST http://localhost:8000/api/runs
+  Note over R,B: no token, no key, nothing attached
+  B-->>R: {run_id}</pre>
+
+    <div class="note">Honest gap: this works only because the backend listens on <code>localhost</code> only, and
+    nothing untrusted shares this machine. The day that's no longer true, this call needs a real credential — it
+    has none today.</div>
+  </div>
+
+  <!-- ===== 4 ===== -->
+  <div id="t4" class="panel">
+    <p class="sofar">Setup (tab 0) → runner identity (tab 1) → job queue (tab 2) → backend call, no credential (tab 3) →
+      <b><code>GITHUB_TOKEN</code> — a token GitHub mints automatically, one per workflow run</b></p>
+
+    <h2>What this is</h2>
+    <p>To post a comment on the PR, the job needs write access to it. GitHub generates a token called
+    <code>GITHUB_TOKEN</code> automatically for every workflow run, scoped to only that run, and hands it
+    to the job as <code>secrets.GITHUB_TOKEN</code>. Different from tab 1's token in every way: issued fresh
+    every run, scoped to one run only, dies when the job ends. <code>eval.yml</code>'s
+    <code>permissions: pull-requests: write</code> block is what grants it comment access.</p>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant GH as GitHub
+  participant J as Workflow job
+  GH->>J: auto-injects secrets.GITHUB_TOKEN (this run only)
+  Note over J: granted write access by eval.yml's permissions: pull-requests: write
+  J->>GH: gh pr comment ... (GH_TOKEN env var = secrets.GITHUB_TOKEN)
+  GH-->>J: comment posted
+  Note over J: GITHUB_TOKEN discarded when the job finishes</pre>
+
+    <h2>Real snippet</h2>
+    <pre><code>env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+run: |
+  gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --body "$BODY"</code></pre>
+  </div>
+
+  <!-- ===== 5 ===== -->
+  <div id="t5" class="panel">
+    <p class="sofar">Setup (tab 0) → runner identity (tab 1) → job queue (tab 2) → backend call, no credential (tab 3) → <code>GITHUB_TOKEN</code> (tab 4) →
+      <b>my Personal Access Token — the exact login tab 0 reused, cached once, read silently</b></p>
+
+    <h2>What this is</h2>
+    <p>Minting tab 1's registration token required someone already authorized on the repo to ask for it.
+    I used my own account's credential: a <b>Personal Access Token</b> — the actual string starts
+    <code>ghp_...</code>, which is specifically GitHub's naming for this token type. It was cached in the
+    Windows keyring from an earlier, separate <code>gh auth login</code> — nothing was signed into during
+    this setup. <code>gh api</code> just read the cached PAT automatically. This credential plays no role
+    after tab 1's token exists; it never touches the runner, the job queue, the backend, or the PR comment.</p>
+
+    <h2>Real check — confirmed, not assumed</h2>
+    <pre><code>$ gh auth status
+github.com
+  ✓ Logged in to github.com account gauravqcom (keyring)
+  Token: ghp_************</code></pre>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant CLI as gh CLI (local)
+  participant KR as Windows keyring
+  participant GH as GitHub API
+  CLI->>KR: read cached Personal Access Token (ghp_...)
+  Note over CLI,KR: no sign-in prompt - cached from an earlier gh auth login
+  CLI->>GH: POST .../runners/registration-token (using the ghp_ token)
+  GH-->>CLI: runner registration token
+  Note over CLI: fed straight into tab 1's config.cmd - never used again</pre>
+  </div>
+
+</div>
+<script src="../ui/vendor/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({startOnLoad:false, theme:'default'});
+  function renderPanel(id){ mermaid.run({querySelector: '#'+id+' .mermaid'}); }
+  document.querySelectorAll('.tab').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+      btn.classList.add('active');
+      const id = btn.dataset.tab;
+      document.getElementById(id).classList.add('active');
+      renderPanel(id);
+    });
+  });
+  renderPanel('t0');
+</script>
+</body>
+</html>

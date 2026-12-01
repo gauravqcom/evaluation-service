@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIM SDK Skill Evaluator — System Flow</title>
+<style>
+  :root{
+    --ink:#1f2328; --mut:#656d76; --line:#d1d9e0; --bg:#fff; --hov:#f6f8fa;
+    --ok:#1a7f37; --blue:#0969da; --amber:#9a6700;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:36px 28px 80px}
+  h1{font-size:19px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+  .sub{color:var(--mut);font-size:13px;margin:0 0 30px;max-width:620px}
+
+  /* one single flow, top to bottom. two entry points converge, two exits diverge. nothing else. */
+  .col{display:flex;flex-direction:column;align-items:center;gap:0}
+  .pair{display:flex;gap:16px;justify-content:center;width:100%}
+  .arrow{color:var(--mut);font-size:13px;margin:4px 0;display:flex;align-items:center;gap:6px}
+  .arrow .line{width:1px;height:26px;background:var(--line)}
+  .arrow .lbl{font-size:11.5px;color:var(--mut);background:#fff;padding:1px 6px}
+
+  .node{
+    position:relative;border:1px solid var(--line);border-radius:9px;background:#fff;
+    padding:11px 16px;text-align:center;cursor:default;min-width:180px;
+    transition:box-shadow .12s,border-color .12s;
+  }
+  .node:hover{box-shadow:0 6px 18px rgba(0,0,0,.1);border-color:#9da7b3;z-index:5}
+  .node .name{font-weight:600;font-size:13.5px}
+  .node .role{font-size:11px;color:var(--mut);margin-top:2px}
+
+  .node.entry{border-color:#aed0f7}
+  .node.core{border-color:#b7e1c3}
+  .node.store{border-color:#c9b6f3}
+
+  .tip{
+    visibility:hidden;opacity:0;position:absolute;left:50%;top:calc(100% + 10px);
+    transform:translateX(-50%) translateY(-4px);width:280px;background:#1f2328;color:#eef1f4;
+    font-size:12px;line-height:1.5;font-weight:400;padding:11px 13px;border-radius:7px;text-align:left;
+    box-shadow:0 8px 20px rgba(0,0,0,.25);transition:opacity .12s,transform .12s;pointer-events:none;
+  }
+  .tip::after{content:"";position:absolute;bottom:100%;left:50%;transform:translateX(-50%);
+    border:6px solid transparent;border-bottom-color:#1f2328}
+  .node:hover .tip{visibility:visible;opacity:1;transform:translateX(-50%) translateY(0)}
+
+  .branch{display:flex;gap:40px;justify-content:center;margin-top:0}
+  .branch .side{display:flex;flex-direction:column;align-items:center}
+
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 30px;font-size:12px;color:var(--mut)}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .sw{width:12px;height:12px;border-radius:4px;display:inline-block;border:1.5px solid}
+
+  footer{margin-top:40px;color:var(--mut);font-size:12px}
+  footer a,footer code{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>System flow — what calls what</h1>
+  <p class="sub">One abstraction level: this mirrors <code>design-v2/DESIGN.md</code> §1 exactly,
+  not the file structure underneath it. Hover any node for what it actually does.</p>
+  <p style="margin:0 0 22px;font-size:13px"><a href="blocks.html">← Agent SDK basic blocks</a> · <a href="github-auth.html">GitHub runner auth and job flow</a></p>
+
+  <div class="legend">
+    <span><span class="sw" style="border-color:#aed0f7;background:#eef7ff"></span>Trigger</span>
+    <span><span class="sw" style="border-color:#b7e1c3;background:#eafbee"></span>Pipeline</span>
+    <span><span class="sw" style="border-color:#c9b6f3;background:#faf6ff"></span>Storage / output</span>
+  </div>
+
+  <div class="col">
+    <div class="pair">
+      <div class="node entry"><div class="name">Dashboard</div><div class="role">manual trigger</div>
+        <div class="tip">A person clicks "New run" — picks a skill, test suite, source (pinned commit or uploaded zip), model/effort, device required. This is the original, always-available entry point.</div>
+      </div>
+      <div class="node entry"><div class="name">GitHub PR</div><div class="role">via self-hosted runner</div>
+        <div class="tip">Built and proven this session (§7a). A push to a non-draft PR dispatches a job to a self-hosted runner on the device-connected machine, which calls the exact same API below — no separate code path.</div>
+      </div>
+    </div>
+
+    <div class="arrow"><div class="line"></div></div>
+    <div class="node entry" style="border-color:var(--line)"><div class="name">RunRequest</div><div class="role">the contract (§4)</div>
+      <div class="tip">Skill + source + suite + model/effort + device-required. Every trigger builds this same shape — the orchestrator below never knows or cares which trigger built it.</div>
+    </div>
+
+    <div class="arrow"><div class="line"></div></div>
+    <div class="node core"><div class="name">Orchestrator</div><div class="role">deterministic — fan out, grade, roll up</div>
+      <div class="tip">Plain code, no model calls here. Fans RunRequest out into one case per test, runs provision/generate/grade per case (parallel, capped), then rolls each case up to a verdict.</div>
+    </div>
+
+    <div class="arrow"><div class="line"></div></div>
+    <div class="pair">
+      <div class="node core"><div class="name">Provision</div><div class="role">pinned skill</div>
+        <div class="tip">Resolves the skill's source — a git sha (extracted into a per-commit cache) or an uploaded zip (by content hash) — to one absolute path. Two runs at the same pin see identical skill content.</div>
+      </div>
+      <div class="node core"><div class="name">Generate</div><div class="role">headless agent</div>
+        <div class="tip">The one creative, model-driven step. The agent reads the pinned skill and writes the app. Retries once on a transient crash.</div>
+      </div>
+      <div class="node core"><div class="name">Grade</div><div class="role">scripts decide</div>
+        <div class="tip">Static grade (element match vs golden) always runs — deliberately not a skill's own internal verify script, since trusting its self-report would be the exact kind of unverifiable claim this pipeline exists to avoid. If the RunRequest needs a device, grading continues on real hardware (deploy, run, pull output) under a per-device lock; otherwise those gates report skip, never a silent pass.</div>
+      </div>
+    </div>
+
+    <div class="arrow"><div class="line"></div></div>
+    <div class="node store"><div class="name">SQLite + artifact files</div><div class="role">run, case, gate, step rows</div>
+      <div class="tip">Structured state (status, gates, telemetry) in SQLite; heavy bytes (generated code, output video, logs) on disk, referenced by path. The single source of truth both exits below read from.</div>
+    </div>
+
+    <div class="arrow"><div class="line"></div></div>
+    <div class="branch">
+      <div class="side">
+        <div class="node entry"><div class="name">Dashboard + API</div><div class="role">renders live</div>
+          <div class="tip">The Dashboard polls /api/runs and /api/cases every ~2.5s while a run is in progress and renders gates, steps, and artifacts as they land.</div>
+        </div>
+      </div>
+      <div class="side">
+        <div class="node entry"><div class="name">PR comment</div><div class="role">+ status check</div>
+          <div class="tip">The self-hosted runner polls the same API, then comments the result (with a dashboard link) back on the PR and exits 0/1 — that exit code becomes the GitHub status check.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>Matches <code>design-v2/DESIGN.md</code> §1 (system) and §7a (GitHub trigger, new). The proposed Release/PR-suite split and AGENTS.md check in <code>design-v2/PR_AUTOMATION.md</code> sit downstream of "GitHub PR" above — not shown here to keep this one diagram at one level of detail.</footer>
+</div>
+</body>
+</html>

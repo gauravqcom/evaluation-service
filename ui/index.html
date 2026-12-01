@@ -144,20 +144,26 @@ const api = p => fetch(p).then(r => r.json());
 const skill = () => document.getElementById('skill').value;
 const skillName = () => (SKILLS.find(s=>s.id===skill())||{}).name||skill();
 let SKILLS=[], TAB="runs", suppress=false, poll="";
+const promptCache=new Map();
+const promptText=ref=>{
+  if(!promptCache.has(ref)) promptCache.set(ref,fetch(ref).then(r=>r.text()).catch(()=>"(prompt unavailable)"));
+  return promptCache.get(ref);
+};
 
 const checkSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#1a7f37"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm3.78 5.72l-4.5 4.5a.75.75 0 01-1.06 0l-2-2a.75.75 0 111.06-1.06L6.75 8.69l3.97-3.97a.75.75 0 111.06 1.06z"/></svg>`;
 const xSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#d1242f"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm2.72 10.78L8 8.06l-2.72 2.72-1.06-1.06L6.94 7 4.22 4.28l1.06-1.06L8 5.94l2.72-2.72 1.06 1.06L9.06 7l2.72 2.72z"/></svg>`;
 const caret=`<svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
 const sico=s=>s==='ok'||s==='pass'?checkSVG:s==='fail'?xSVG:`<span class="dot"></span>`;
-const dot=s=>`<span class="dot ${s==='ok'||s==='pass'?'ok':s==='fail'?'fail':''}"></span>`;
 // Run.status is exactly one of: running | ok | fail | incomplete (see Help). Never fall through to "fail".
-const runWord=s=>s==='running'?'running':s==='ok'?'pass':s==='incomplete'?'incomplete':'fail';
+const isActive=s=>s==='running'||s==='pending';
+const statusText=s=>isActive(s)?'running':s==='ok'?'pass':s==='incomplete'?'incomplete':'fail';
+const statusLabel=(s,dark=false)=>isActive(s)?`<span class="spin${dark?' d':''}"></span> running`:statusText(s);
 const MODELS=["claude-sonnet-5","claude-opus-4-8","claude-haiku-4-5"], EFFORTS=["low","medium","high"];
 // Every status a gate can show. A gate never shows anything outside this list.
 const GATE_REF={
   static:{title:"Static — code-level checks, no device needed",rows:[
-    ["pass","Verification passed and the extracted element set matches the golden (no required element missing)."],
-    ["fail","Verification failed, or a required element from the golden is missing from the generated code."],
+    ["pass","Static grade passed: the extracted element set matches the golden (no required element missing)."],
+    ["fail","Static grade failed: a required element from the golden is missing from the generated code."],
     ["skip","No golden reference exists for this test, so static comparison could not run."],
     ["incomplete","Reserved — defined by the grading contract; not yet produced by the current grader."]]},
   runs:{title:"Runs — did the app execute on the device",rows:[
@@ -186,7 +192,7 @@ const STATUS_REF={
   "Test (case) status":[
     ["running","The case is executing, or queued and not yet started (shown as 'pending' internally)."],
     ["pass","static passed, and runs/output each passed or were legitimately skipped."],
-    ["fail","A hard gate (static/runs/output) failed, or generation/verification itself failed."]],
+    ["fail","A hard gate (static/runs/output) failed, or generation itself failed."]],
 };
 const CONFIG_REF={Model:"The .tflite model run in the pipeline's inference stage.",
   Labels:"The class-label set detections map to.",
@@ -240,7 +246,7 @@ async function _runs(){
         <div class="nm"><span>Run #${r.n}<span class="sub"><code class="sha">${r.commit}</code> · ${r.suite}</span></span></div>
         <div class="mid">${r.started}</div>
         <div class="r">${r.rate}</div>
-        <div class="r">${r.status==='running'?'<span class="spin d"></span> running':runWord(r.status)}</div></div>`).join("")}`;
+        <div class="r">${statusLabel(r.status,true)}</div></div>`).join("")}`;
   set(`<div class="toolbar"><h2>Runs</h2><div class="spacer"></div>
       <button class="btn btn-primary" onclick="openForm()">New run</button></div>${body}`);
   if(runs.some(r=>r.status==='running')) setTimeout(()=>{ if(poll==="runs:"+skill()) _runs(); },2500);
@@ -317,10 +323,9 @@ async function _run(id){ poll="run:"+id; tabnav();
   const srcLabel=r.source_kind==='upload'?'Uploaded skill':'Commit';
   const meta={Skill:r.skill,Suite:r.suite,[srcLabel]:r.commit,Model:r.model,Effort:r.effort,Device:r.device||'—',
     Cost:r.cost,Tokens:r.tokens,Started:r.started,Duration:r.dur};
-  const cstat=c=>(c.status==='running'||c.status==='pending')?'<span class="spin d"></span> running':(c.status==='ok'?'pass':c.status);
   const rows=r.cases.map((c,i)=>`<div class="lrow grid-tests" onclick="openTest('${c.id}')">
-      <div class="num">${i+1}</div><div class="nm">${c.test}</div><div class="r">${cstat(c)}</div></div>`).join("");
-  const badge=r.status==='running'?'<span class="spin"></span> running':r.status==='incomplete'?'incomplete':r.rate+' passed';
+      <div class="num">${i+1}</div><div class="nm">${c.test}</div><div class="r">${statusLabel(c.status,true)}</div></div>`).join("");
+  const badge=isActive(r.status)?statusLabel(r.status):r.status==='incomplete'?'incomplete':r.rate+' passed';
   set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / Run #${r.n}</p>
    <div class="runhead"><h2>Run #${r.n}</h2><span class="badge ${r.status}">${badge}</span><span class="spacer"></span><span style="color:var(--mut);font-size:12.5px">${r.started}</span></div>
    <details class="disc" style="margin:2px 0 18px"><summary>Details</summary>
@@ -335,14 +340,12 @@ async function _case(id){ poll="case:"+id; tabnav();
   const c=await api(`/api/cases/${id}`); if(poll!=="case:"+id) return;
   if(c.detail){ set(`<p class="crumb"><a onclick="goRuns()">Runs</a></p><div class="empty">${c.detail}</div>`); return; }
   setSkill(c.skill_id);
-  const prompt=await fetch(c.prompt_ref).then(r=>r.text()).catch(()=>"(prompt unavailable)");
-  const el=c.elements||{imsdk:[],opensource:[]};
+  const prompt=await promptText(c.prompt_ref);
   const files=c.files||{}, output=c.output||{};
-  const running = c.status==='running'||c.status==='pending';
-  const badge=running?'<span class="spin"></span> running':(c.status==='ok'?'pass':c.status);
-  const STAGES=["Provision skill","Generate app","Verify artifact","Static grade","Device (deploy & run)"];
+  const running = isActive(c.status);
+  const badge=statusLabel(c.status);
   const done=c.steps.map(s=>s.name);
-  const nextStage=STAGES.find(n=>!done.includes(n));
+  const nextStage=(c.stages||[]).find(n=>!done.includes(n));
   const hasRunningStep=c.steps.some(s=>s.status==='running');
   // only show a synthetic "next stage" row during gaps (no step is actively streaming)
   const activeRow = (running && !hasRunningStep)

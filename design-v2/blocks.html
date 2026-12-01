@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Basic blocks — Claude Agent SDK</title>
+<style>
+  :root{--ink:#1f2328;--mut:#656d76;--line:#d1d9e0;--bg:#fff;--hov:#f6f8fa;--blue:#0969da;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:780px;margin:0 auto;padding:30px 28px 70px}
+  a{color:var(--blue)}
+  h1{font-size:18px;margin:0 0 6px}
+  h2{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);
+    margin:28px 0 10px;border-bottom:1px solid var(--line);padding-bottom:6px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:var(--hov);font-weight:600}
+  code{font-family:var(--mono);font-size:12.5px;background:var(--hov);padding:1px 5px;border-radius:4px}
+  pre{background:var(--hov);border:1px solid var(--line);border-radius:6px;padding:12px 14px;
+    overflow:auto;font-family:var(--mono);font-size:12.5px;margin:0 0 10px}
+  pre code{background:none;padding:0}
+  .note{background:#fff8c5;border:1px solid #d4a72c;border-radius:6px;padding:10px 14px;font-size:13px}
+  ol{font-size:13px;padding-left:22px}
+  ol li{margin-bottom:4px}
+
+  .tabs{display:flex;gap:4px;margin:20px 0 0;border-bottom:1px solid var(--line)}
+  .tab{font:inherit;font-size:13px;font-weight:500;border:none;background:none;cursor:pointer;
+    padding:9px 16px;color:var(--mut);border-bottom:2px solid transparent}
+  .tab.active{color:var(--ink);border-bottom-color:var(--blue)}
+  .tab:hover{color:var(--ink)}
+  .panel{display:none;padding-top:20px}
+  .panel.active{display:block}
+  .sofar{font-size:13.5px;margin:0 0 20px;padding:10px 14px;background:var(--hov);
+    border-radius:6px;border:1px solid var(--line)}
+  .sofar b{background:#fff3b0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Basic blocks — Claude Agent SDK</h1>
+  <p style="color:var(--mut);margin:0 0 4px">Each tab is complete on its own — not a diff, the full picture at that stage.</p>
+  <p style="margin:12px 0 0"><a href="architecture-overview.html">How this fits the evaluator</a> · <a href="github-auth.html">GitHub runner auth and job flow</a></p>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="t1">Block 1</button>
+    <button class="tab" data-tab="t2">Block 2</button>
+    <button class="tab" data-tab="t3">Block 3</button>
+  </div>
+
+  <!-- ============ BLOCK 1 ============ -->
+  <div id="t1" class="panel active">
+    <p class="sofar">So far: <b>basic session call</b> — no files, no tools, no skill. Prompt in, text out.</p>
+
+    <h2>File</h2>
+    <p><code>basic_session.py</code></p>
+
+    <h2>Block diagram</h2>
+    <pre class="mermaid">flowchart LR
+  A[your_script.py] -->|"query(prompt, options)"| B[Claude]
+  B -->|AssistantMessage| A
+  B -->|ResultMessage| A</pre>
+
+    <h2>Interface</h2>
+    <table>
+      <tr><th>Function</th><td><code>query(prompt: str, options: ClaudeAgentOptions)</code></td></tr>
+      <tr><th>Returns</th><td>async iterator — yields multiple message objects, not one value</td></tr>
+      <tr><th>Input used here</th><td><code>prompt</code> = plain string. <code>options.model</code> = e.g. <code>"claude-sonnet-5"</code>. Everything else default.</td></tr>
+    </table>
+    <table>
+      <tr><th>Message type</th><th>Fields used</th></tr>
+      <tr><td><code>AssistantMessage</code></td><td><code>.content[i].text</code></td></tr>
+      <tr><td><code>ResultMessage</code></td><td><code>.num_turns</code>, <code>.session_id</code>, <code>.model_usage</code></td></tr>
+    </table>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant S as your_script.py
+  participant C as Claude (query)
+  S->>C: prompt, options{model}
+  C-->>S: AssistantMessage (text)
+  C-->>S: ResultMessage (turns, session_id, cost)</pre>
+
+    <h2>Code</h2>
+    <pre><code>import asyncio
+from claude_agent_sdk import query, ClaudeAgentOptions
+
+async def main():
+    opts = ClaudeAgentOptions(model="claude-sonnet-5")
+    async for msg in query(prompt="What's the capital of France?", options=opts):
+        t = type(msg).__name__
+        if t == "AssistantMessage":
+            for block in msg.content:
+                if hasattr(block, "text"):
+                    print("Claude said:", block.text)
+        elif t == "ResultMessage":
+            print("Turns:", msg.num_turns, "| Session:", msg.session_id)
+
+asyncio.run(main())</code></pre>
+
+    <h2>Up next</h2>
+    <p>A working folder, and permission to touch files in it.</p>
+  </div>
+
+  <!-- ============ BLOCK 2 ============ -->
+  <div id="t2" class="panel">
+    <p class="sofar">So far: basic session call + <b>working folder (<code>cwd</code>) + file tools (<code>Read</code>/<code>Write</code>/<code>Edit</code>)</b></p>
+
+    <h2>File</h2>
+    <p><code>basic_session_with_files.py</code></p>
+
+    <h2>Block diagram</h2>
+    <pre class="mermaid">flowchart LR
+  A[your_script.py] -->|"query(prompt, options{cwd, allowed_tools})"| B[Claude + SDK tool runner]
+  B -->|Write / Read / Edit| D[(cwd folder)]
+  B -->|AssistantMessage / UserMessage / ResultMessage| A</pre>
+
+    <h2>What's new</h2>
+    <table>
+      <tr><th><code>options.cwd</code></th><td>a real folder path — the agent's home base</td></tr>
+      <tr><th><code>options.allowed_tools</code></th><td><code>["Read","Write","Edit"]</code> — without this, no file ability exists at all, cwd or not</td></tr>
+      <tr><th><code>options.permission_mode</code></th><td><code>"bypassPermissions"</code> — no human watching to click "approve" on a tool call, so that gate is skipped</td></tr>
+    </table>
+
+    <h2>Interface</h2>
+    <table>
+      <tr><th>Message type</th><th>Fields used</th></tr>
+      <tr><td><code>AssistantMessage</code></td><td><code>.content[i].text</code>, or <code>.content[i].name</code> + <code>.input</code> when it's a <code>ToolUseBlock</code></td></tr>
+      <tr><td><code>UserMessage</code></td><td><b>new in this block.</b> Carries the tool's result. The SDK runs <code>Read</code>/<code>Write</code>/<code>Edit</code> itself — you never execute anything.</td></tr>
+      <tr><td><code>ResultMessage</code></td><td>same as block 1</td></tr>
+    </table>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant S as your_script.py
+  participant C as Claude (query)
+  S->>C: prompt, options{model, cwd, allowed_tools}
+  C-->>S: AssistantMessage (ToolUseBlock: Write)
+  Note over C: SDK runs the Write tool itself - your script executes nothing
+  C-->>S: UserMessage (tool result)
+  C-->>S: AssistantMessage (text)
+  C-->>S: ResultMessage</pre>
+
+    <h2>Code</h2>
+    <pre><code>import asyncio
+from pathlib import Path
+from claude_agent_sdk import query, ClaudeAgentOptions
+
+WORKDIR = Path("./workdir")
+WORKDIR.mkdir(exist_ok=True)
+
+async def main():
+    opts = ClaudeAgentOptions(
+        model="claude-sonnet-5",
+        cwd=str(WORKDIR),
+        allowed_tools=["Read", "Write", "Edit"],
+        permission_mode="bypassPermissions",
+    )
+    async for msg in query(prompt="Write a file hello.txt containing 'hi'", options=opts):
+        t = type(msg).__name__
+        if t == "AssistantMessage":
+            for block in msg.content:
+                if hasattr(block, "text"):
+                    print("Claude said:", block.text)
+                elif type(block).__name__ == "ToolUseBlock":
+                    print("Tool call:", block.name, block.input)
+        elif t == "ResultMessage":
+            print("Turns:", msg.num_turns)
+
+asyncio.run(main())</code></pre>
+
+    <h2>Honest gap</h2>
+    <div class="note"><code>cwd</code> is a default directory, not a wall. <code>Read</code>/<code>Write</code>/<code>Edit</code> can be given an absolute path anywhere the script's own OS user can reach — nothing stops that.</div>
+
+    <h2>Up next</h2>
+    <p>A second folder, somewhere else — the skill.</p>
+  </div>
+
+  <!-- ============ BLOCK 3 ============ -->
+  <div id="t3" class="panel">
+    <p class="sofar">So far: basic session call + working folder + file tools (<code>Read</code>/<code>Write</code>/<code>Edit</code>) + <b>skill folder pointer (absolute path named in the prompt text)</b></p>
+
+    <h2>File</h2>
+    <p><code>basic_session_with_skill.py</code></p>
+
+    <h2>Block diagram</h2>
+    <pre class="mermaid">flowchart LR
+  A[your_script.py] -->|"query(prompt, options{cwd, allowed_tools})"| B[Claude + SDK tool runner]
+  B -->|Write| D[(cwd folder)]
+  B -->|Read: path named in the prompt| E[(cache/skills/&lt;sha8&gt;/.../SKILL.md)]
+  B -->|AssistantMessage / UserMessage / ResultMessage| A</pre>
+
+    <h2>Why not the SDK's own <code>skills=</code> option</h2>
+    <table>
+      <tr><th>Native <code>skills=</code></th><td>built for "I have a pile of pre-installed skills, let Claude pick." Scans fixed folders — some global, same across every project on the machine. Wrong version sitting there, wrong thing gets used.</td></tr>
+      <tr><th>Our case</th><td>already know <b>exactly one</b> skill, pinned to <b>exactly one</b> commit, before the session starts. Nothing to pick. An absolute path has zero ambiguity.</td></tr>
+    </table>
+
+    <h2>Getting the absolute path — real example</h2>
+    <ol>
+      <li>Request says: skill = <code>qimsdk-python-app-builder</code>, pinned to commit <code>8912549abc...</code></li>
+      <li>Take the first 8 characters: <code>8912549</code> (short — full commit ids make Windows paths too long)</li>
+      <li>Check if <code>cache/skills/8912549/qimsdk-python-app-builder/</code> already exists — if yes, reuse it</li>
+      <li>If not: pull just that skill's files out of the skills repo, at exactly that commit, into that folder</li>
+      <li>Final path handed to Claude: <code>C:\...\evaluation-service\cache\skills\8912549\qimsdk-python-app-builder\SKILL.md</code></li>
+    </ol>
+    <div class="note">Different commit → different folder. Two runs pinned to two commits can never collide.</div>
+
+    <h2>What's new</h2>
+    <p>Nothing in <code>ClaudeAgentOptions</code>. Same <code>cwd</code>, same <code>allowed_tools</code>, same <code>permission_mode</code> as block 2.
+    The only change is the <b>prompt text</b> now contains that absolute path and an instruction to read it.</p>
+
+    <h2>Sequence diagram</h2>
+    <pre class="mermaid">sequenceDiagram
+  participant S as your_script.py
+  participant C as Claude (query)
+  Note over S: builds prompt string containing the absolute SKILL.md path
+  S->>C: prompt, options{model, cwd, allowed_tools}
+  C-->>S: AssistantMessage (ToolUseBlock: Read, path = skill folder)
+  Note over C: SDK runs Read itself - path is outside cwd, nothing blocks it
+  C-->>S: UserMessage (file contents)
+  C-->>S: AssistantMessage (ToolUseBlock: Write, path = inside cwd)
+  C-->>S: UserMessage (tool result)
+  C-->>S: AssistantMessage (text)
+  C-->>S: ResultMessage</pre>
+
+    <h2>Code</h2>
+    <pre><code>import asyncio, subprocess
+from pathlib import Path
+from claude_agent_sdk import query, ClaudeAgentOptions
+
+REPO = Path(r"C:\Users\gaurmeht\Workspace\evaluation-service")
+WORKDIR = REPO / "runs" / "case-1"
+WORKDIR.mkdir(parents=True, exist_ok=True)
+
+sha = subprocess.run(["git", "-C", "imsdk-skills", "rev-parse", "main"],
+                      capture_output=True, text=True).stdout.strip()
+skill_dir = REPO / "cache" / "skills" / sha[:8] / "qimsdk-python-app-builder"
+
+if not skill_dir.is_dir():
+    ...  # pull just this skill's files from imsdk-skills at `sha` into skill_dir
+
+skill_md = skill_dir / "SKILL.md"
+
+prompt = (
+    f"A skill is provided at: {skill_md}\n"
+    f"Read that SKILL.md and use it to build the app described below.\n"
+    f"Do not modify the skill folder.\n\n"
+    f"Write a single-stream object detection app."
+)
+
+opts = ClaudeAgentOptions(
+    model="claude-sonnet-5", cwd=str(WORKDIR),
+    allowed_tools=["Read", "Write", "Edit"],
+    permission_mode="bypassPermissions",
+)
+
+async def main():
+    async for msg in query(prompt=prompt, options=opts):
+        t = type(msg).__name__
+        if t == "AssistantMessage":
+            for block in msg.content:
+                if hasattr(block, "text"):
+                    print("Claude said:", block.text)
+                elif type(block).__name__ == "ToolUseBlock":
+                    print("Tool call:", block.name, block.input)
+        elif t == "ResultMessage":
+            print("Turns:", msg.num_turns)
+
+asyncio.run(main())</code></pre>
+
+    <h2>Up next</h2>
+    <p>Device deploy, grading, DB — the real app (<code>executor.py</code>). This is as far as "the basic block" goes.</p>
+  </div>
+
+</div>
+<script src="../ui/vendor/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({startOnLoad:false, theme:'default'});
+  function renderPanel(id){ mermaid.run({querySelector: '#'+id+' .mermaid'}); }
+  document.querySelectorAll('.tab').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+      btn.classList.add('active');
+      const id = btn.dataset.tab;
+      document.getElementById(id).classList.add('active');
+      renderPanel(id);
+    });
+  });
+  renderPanel('t1');
+</script>
+</body>
+</html>

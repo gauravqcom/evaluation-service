@@ -4,17 +4,14 @@ Returns plain dicts shaped for the API/UI, so routes stay thin and the ORM never
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from . import skills
+from . import config, models, skills
 
-from . import models
-
-REPO = Path(__file__).resolve().parents[2]
+REPO = config.REPO
 
 
 def _rate(case_list: list[models.Case]) -> str:
@@ -52,46 +49,41 @@ class Repository:
         return [{"id": r.id, "slug": r.slug, "title": r.title} for r in rows]
 
     # --- suites ---
-    def suites(self, skill_id: str) -> list[dict]:
-        """"default" (all tests) first, always — virtual, never a stored row, so it can't go
-        stale as tests are onboarded. Real rows are named, explicit subsets after it."""
-        all_tests = self.tests(skill_id)
-        out = [{"id": "default", "name": "Default", "is_default": True,
-                "count": len(all_tests), "test_ids": [t["id"] for t in all_tests]}]
-        rows = self.s.scalars(select(models.Suite).where(models.Suite.skill_id == skill_id)).all()
-        for r in rows:
-            out.append({"id": r.id, "name": r.name, "is_default": False,
-                        "count": len(r.tests), "test_ids": [t.id for t in r.tests]})
-        return out
-
-    def suite_test_ids(self, skill_id: str, suite_id: Optional[str]) -> list[str]:
-        """Resolve a suite selection (None/"default" → every test for the skill) to test ids."""
-        if not suite_id or suite_id == "default":
-            return [t["id"] for t in self.tests(skill_id)]
+    def resolve_suite(self, skill_id: str, suite_id: Optional[str]) -> tuple[str, list[models.Test]]:
+        """Return a suite's display name and tests. ``None`` is the virtual Default suite."""
+        if not suite_id:
+            return "Default", self.s.scalars(
+                select(models.Test).where(models.Test.skill_id == skill_id)
+            ).all()
         suite = self.s.get(models.Suite, suite_id)
         if not suite or suite.skill_id != skill_id:
             raise ValueError(f"unknown suite: {suite_id}")
-        return [t.id for t in suite.tests]
+        return suite.name, list(suite.tests)
 
-    def suite_name(self, suite_id: Optional[str]) -> str:
-        if not suite_id:
-            return "Default"
-        suite = self.s.get(models.Suite, suite_id)
-        return suite.name if suite else "Default"
+    @staticmethod
+    def _test_summary(tests: list[models.Test]) -> list[dict]:
+        return [{"id": t.id, "slug": t.slug, "title": t.title} for t in tests]
+
+    def suites(self, skill_id: str) -> list[dict]:
+        """The virtual Default suite always comes first; named subsets follow."""
+        _, all_tests = self.resolve_suite(skill_id, None)
+        out = [{"id": "default", "name": "Default", "is_default": True,
+                "count": len(all_tests), "test_ids": [t.id for t in all_tests]}]
+        rows = self.s.scalars(select(models.Suite).where(models.Suite.skill_id == skill_id)).all()
+        out.extend({"id": r.id, "name": r.name, "is_default": False,
+                    "count": len(r.tests), "test_ids": [t.id for t in r.tests]} for r in rows)
+        return out
 
     def suite_detail(self, skill_id: str, suite_id: str) -> Optional[dict]:
         skill = self.s.get(models.Skill, skill_id)
         if not skill:
             return None
-        if not suite_id or suite_id == "default":
-            return {"id": "default", "name": "Default", "is_default": True,
-                    "skill_id": skill_id, "skill_name": skill.name, "tests": self.tests(skill_id)}
-        suite = self.s.get(models.Suite, suite_id)
-        if not suite or suite.skill_id != skill_id:
+        try:
+            name, tests = self.resolve_suite(skill_id, None if suite_id == "default" else suite_id)
+        except ValueError:
             return None
-        return {"id": suite.id, "name": suite.name, "is_default": False,
-                "skill_id": skill_id, "skill_name": skill.name,
-                "tests": [{"id": t.id, "slug": t.slug, "title": t.title} for t in suite.tests]}
+        return {"id": suite_id or "default", "name": name, "is_default": suite_id == "default",
+                "skill_id": skill_id, "skill_name": skill.name, "tests": self._test_summary(tests)}
 
     def test_detail(self, test_id: str) -> Optional[dict]:
         """A test's own authored definition — prompt + golden properties — independent of any
@@ -107,7 +99,10 @@ class Repository:
     # --- runs ---
     def runs(self, skill_id: str) -> list[dict]:
         rows = self.s.scalars(
-            select(models.Run).where(models.Run.skill_id == skill_id).order_by(models.Run.started_at.desc())
+            select(models.Run)
+            .where(models.Run.skill_id == skill_id)
+            .order_by(models.Run.started_at.desc())
+            .options(selectinload(models.Run.cases))
         ).all()
         return [{
             "id": r.id, "n": i_n, "commit": _ref_label(r), "source_kind": r.source_kind,
@@ -123,7 +118,11 @@ class Repository:
         return [(total - idx, r) for idx, r in enumerate(rows)]
 
     def run(self, run_id: str) -> Optional[dict]:
-        r = self.s.get(models.Run, run_id)
+        r = self.s.scalar(
+            select(models.Run)
+            .where(models.Run.id == run_id)
+            .options(selectinload(models.Run.cases).selectinload(models.Case.test))
+        )
         if not r:
             return None
         n = self._run_number(r)
@@ -161,6 +160,7 @@ class Repository:
         return {
             "id": c.id, "test": c.test.title, "status": c.status, "verdict": c.verdict,
             "run_id": c.run_id, "run_n": self._run_number(c.run), "skill_id": c.test.skill_id,
+            "stages": skills.STAGES,
             "gates": {gr.gate: gr.status for gr in c.gates},
             "config": self._config(c),
             "elements": (g.elements_json if g else {}),

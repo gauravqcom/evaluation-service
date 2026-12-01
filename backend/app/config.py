@@ -13,18 +13,19 @@ BACKEND = Path(__file__).resolve().parents[1]      # backend/
 REPO = BACKEND.parent                              # evaluation-service/
 
 
-def _load_env_file(p: Path) -> dict:
-    vals = {}
-    if p.is_file():
-        for line in p.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                vals[k.strip()] = v.strip()
-    return vals
+def read_env_file(path: Path) -> dict[str, str]:
+    """Read the small KEY=VALUE files used for service and device configuration."""
+    if not path.is_file():
+        return {}
+    return {
+        key.strip(): value.strip()
+        for raw_line in path.read_text().splitlines()
+        if (line := raw_line.strip()) and not line.startswith("#") and "=" in line
+        for key, value in [line.split("=", 1)]
+    }
 
 
-_FILE = _load_env_file(BACKEND / ".env")
+_FILE = read_env_file(BACKEND / ".env")
 
 
 def get(key: str, default: str | None = None) -> str | None:
