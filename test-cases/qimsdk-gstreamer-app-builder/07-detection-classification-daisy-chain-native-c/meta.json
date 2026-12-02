@@ -1,0 +1,6 @@
+{
+  "output_files": [],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-gstreamer-app-builder/c-app/AI_03_detection_classification_daisy_chain.md",
+  "golden_reference": "skills/prod/qimsdk-gstreamer-app-builder/references/pipeline-cache/native-c/gst-ai-daisychain-detection-classification/main.c"
+}

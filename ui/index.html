@@ -112,10 +112,12 @@
   .chk{display:flex;align-items:center;gap:8px;font-size:13px}
   .chk input{width:auto}
   .msg{color:var(--mut);font-size:13px}
+  .msg.err{color:var(--fail)}
 
   .empty{color:var(--mut);font-size:13px;padding:40px 12px;text-align:center}
   .note{color:var(--mut);font-size:12px;margin:16px 0 0}
   .badge.running,.badge.incomplete{background:#6e7781}
+  .badge.cancelled{background:var(--cancel)}
   .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;
     display:inline-block;animation:sp .8s linear infinite;vertical-align:-2px}
   .spin.d{border-color:var(--line);border-top-color:var(--mut)}
@@ -123,12 +125,20 @@
   .activestep{border:1px solid var(--line);border-top:none;border-radius:0 0 6px 6px;padding:10px 14px;
     display:flex;align-items:center;gap:10px;font-size:13px}
   .activestep .sname{flex:1;font-weight:500} .activestep .lbl{color:var(--mut);font-size:12px}
+  /* state-change pulse: a badge/status chip is a fresh DOM node on every poll re-render (innerHTML
+     swap, not a patch), so a mount-time keyframe — not a transition, which needs the *same* node to
+     animate between two states — is what makes pending->running->done visibly alive. */
+  @keyframes pop{0%{transform:scale(.9);opacity:.45}100%{transform:scale(1);opacity:1}}
+  .badge{animation:pop .3s ease-out}
+  .stat{display:inline-flex;align-items:center;gap:6px;animation:pop .3s ease-out}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1 onclick="goRuns()">QIM SDK Skill Evaluator Platform</h1>
+    <span class="spacer"></span>
+    <span id="authbar" style="font-size:13px"></span>
   </header>
   <nav>
     <a id="tab-runs" class="active" onclick="go('runs')">Runs</a>
@@ -143,7 +153,10 @@
 const api = p => fetch(p).then(r => r.json());
 const skill = () => document.getElementById('skill').value;
 const skillName = () => (SKILLS.find(s=>s.id===skill())||{}).name||skill();
-let SKILLS=[], TAB="runs", suppress=false, poll="";
+let SKILLS=[], TAB="runs", suppress=false, poll="", AUTH_ENABLED=false, CURRENT_USER=null;
+// writes stay visible when auth is off (dev/test default); when auth is on, only a signed-in
+// user (or the loopback runner, server-side) may use them — this just hides the controls to match.
+const canWrite=()=>!AUTH_ENABLED||!!CURRENT_USER;
 const promptCache=new Map();
 const promptText=ref=>{
   if(!promptCache.has(ref)) promptCache.set(ref,fetch(ref).then(r=>r.text()).catch(()=>"(prompt unavailable)"));
@@ -152,12 +165,15 @@ const promptText=ref=>{
 
 const checkSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#1a7f37"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm3.78 5.72l-4.5 4.5a.75.75 0 01-1.06 0l-2-2a.75.75 0 111.06-1.06L6.75 8.69l3.97-3.97a.75.75 0 111.06 1.06z"/></svg>`;
 const xSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#d1242f"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm2.72 10.78L8 8.06l-2.72 2.72-1.06-1.06L6.94 7 4.22 4.28l1.06-1.06L8 5.94l2.72-2.72 1.06 1.06L9.06 7l2.72 2.72z"/></svg>`;
+const cancelSVG=`<svg class="ico" viewBox="0 0 16 16" fill="#8b949e"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zM4.75 7.25h6.5a.75.75 0 010 1.5h-6.5a.75.75 0 010-1.5z"/></svg>`;
 const caret=`<svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
-const sico=s=>s==='ok'||s==='pass'?checkSVG:s==='fail'?xSVG:`<span class="dot"></span>`;
-// Run.status is exactly one of: running | ok | fail | incomplete (see Help). Never fall through to "fail".
+const sico=s=>s==='ok'||s==='pass'?checkSVG:s==='fail'?xSVG:s==='cancelled'?cancelSVG:`<span class="dot"></span>`;
+// Run/case status is exactly one of: running | ok | fail | cancelled | incomplete (see Help).
+// Never fall through to "fail" — cancelled is neutral/grey, not a failure.
 const isActive=s=>s==='running'||s==='pending';
-const statusText=s=>isActive(s)?'running':s==='ok'?'pass':s==='incomplete'?'incomplete':'fail';
-const statusLabel=(s,dark=false)=>isActive(s)?`<span class="spin${dark?' d':''}"></span> running`:statusText(s);
+const statusText=s=>isActive(s)?'running':s==='ok'?'pass':s==='incomplete'?'incomplete':s==='cancelled'?'cancelled':'fail';
+// wrapped in .stat so every re-rendered status chip gets the mount-time pulse (see .stat/.badge CSS)
+const statusLabel=(s,dark=false)=>`<span class="stat">${isActive(s)?`<span class="spin${dark?' d':''}"></span> running`:statusText(s)}</span>`;
 const MODELS=["claude-sonnet-5","claude-opus-4-8","claude-haiku-4-5"], EFFORTS=["low","medium","high"];
 // Every status a gate can show. A gate never shows anything outside this list.
 const GATE_REF={
@@ -188,11 +204,13 @@ const STATUS_REF={
     ["running","At least one case in the run is still pending or executing."],
     ["pass","Every case in the run finished with status ok."],
     ["fail","At least one case finished and did not pass."],
+    ["cancelled","The run was cancelled while queued — every case was cancelled before it started."],
     ["incomplete","The run has no cases — nothing to evaluate."]],
   "Test (case) status":[
     ["running","The case is executing, or queued and not yet started (shown as 'pending' internally)."],
     ["pass","static passed, and runs/output each passed or were legitimately skipped."],
-    ["fail","A hard gate (static/runs/output) failed, or generation itself failed."]],
+    ["fail","A hard gate (static/runs/output) failed, or generation itself failed."],
+    ["cancelled","The case was cancelled before it started — it was queued but never ran."]],
 };
 const CONFIG_REF={Model:"The .tflite model run in the pipeline's inference stage.",
   Labels:"The class-label set detections map to.",
@@ -236,8 +254,9 @@ window.onhashchange=()=>{ if(!suppress) route(); };
 
 async function _runs(){
   poll="runs:"+skill(); tabnav();
+  const newRunBtn=canWrite()?'<button class="btn btn-primary" onclick="openForm()">New run</button>':'';
   set(`<div class="toolbar"><h2>Runs</h2><div class="spacer"></div>
-      <button class="btn btn-primary" onclick="openForm()">New run</button></div><div class="empty">Loading…</div>`);
+      ${newRunBtn}</div><div class="empty">Loading…</div>`);
   const runs=await api(`/api/runs?skill=${skill()}`);
   if(poll!=="runs:"+skill()) return;
   const body=!runs.length?`<div class="empty">No runs yet for this skill. Start one with New run.</div>`:
@@ -248,7 +267,7 @@ async function _runs(){
         <div class="r">${r.rate}</div>
         <div class="r">${statusLabel(r.status,true)}</div></div>`).join("")}`;
   set(`<div class="toolbar"><h2>Runs</h2><div class="spacer"></div>
-      <button class="btn btn-primary" onclick="openForm()">New run</button></div>${body}`);
+      ${newRunBtn}</div>${body}`);
   if(runs.some(r=>r.status==='running')) setTimeout(()=>{ if(poll==="runs:"+skill()) _runs(); },2500);
 }
 
@@ -265,6 +284,8 @@ function setSrcMode(m){
   document.getElementById('src-ctl').innerHTML=srcCtlHtml();
 }
 async function _form(){ poll=""; tabnav(); srcMode='git';
+  if(!canWrite()){ set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / New run</p>
+     <div class="empty">Sign in to start a run — <a href="/auth/login">Sign in with GitHub</a></div>`); return; }
   set(`<div class="empty">Loading…</div>`);
   const suites=await api(`/api/suites?skill=${skill()}`);
   set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / New run</p>
@@ -325,14 +346,67 @@ async function _run(id){ poll="run:"+id; tabnav();
     Cost:r.cost,Tokens:r.tokens,Started:r.started,Duration:r.dur};
   const rows=r.cases.map((c,i)=>`<div class="lrow grid-tests" onclick="openTest('${c.id}')">
       <div class="num">${i+1}</div><div class="nm">${c.test}</div><div class="r">${statusLabel(c.status,true)}</div></div>`).join("");
-  const badge=isActive(r.status)?statusLabel(r.status):r.status==='incomplete'?'incomplete':r.rate+' passed';
+  const badge=isActive(r.status)?statusLabel(r.status):r.status==='incomplete'?'incomplete':r.status==='cancelled'?'cancelled':r.rate+' passed';
+  // Cancel while running; Retry once finished. No finished_at is exposed on this endpoint today,
+  // so we don't pre-compute the 1h window client-side — Retry stays enabled for any terminal run
+  // and the backend's 409 (window expired) surfaces as the error toast below (best-effort, per spec).
+  const terminal=r.status==='ok'||r.status==='fail'||r.status==='cancelled';
+  const ctl = !canWrite() ? '' :
+    r.status==='running' ? `<button class="btn btn-ghost" onclick="cancelRun('${id}')">Cancel</button>` :
+    terminal ? `<button class="btn btn-ghost" onclick="retryRun('${id}')"
+        title="Re-runs this with the same request — available for about 1 hour after it finished">Retry</button>` : '';
+  summaryLoadedFor=null;
   set(`<p class="crumb"><a onclick="goRuns()">Runs</a> / Run #${r.n}</p>
-   <div class="runhead"><h2>Run #${r.n}</h2><span class="badge ${r.status}">${badge}</span><span class="spacer"></span><span style="color:var(--mut);font-size:12.5px">${r.started}</span></div>
+   <div class="runhead"><h2>Run #${r.n}</h2><span class="badge ${r.status}">${badge}</span>${ctl}<span class="spacer"></span><span style="color:var(--mut);font-size:12.5px">${r.started}</span></div>
+   <span class="msg" id="run-msg"></span>
    <details class="disc" style="margin:2px 0 18px"><summary>Details</summary>
      <div class="disc-body"><dl class="kv" style="margin:0">${Object.entries(meta).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div></details>
+   <details class="disc" style="margin:2px 0 18px" ontoggle="onSummaryToggle('${id}',this)"><summary>Summary</summary>
+     <div class="disc-body" id="summary-body"><span class="msg">Loading…</span></div></details>
    <div class="ghead grid-tests"><div>#</div><div>Test</div><div class="c">Result</div></div>
    ${rows}`);
   if(r.status==='running') setTimeout(()=>{ if(poll==="run:"+id) _run(id); },2500);
+}
+
+async function cancelRun(id){
+  const msg=document.getElementById('run-msg');
+  if(msg){ msg.className='msg'; msg.textContent='cancelling…'; }
+  const resp=await fetch(`/api/runs/${id}/cancel`,{method:'POST'});
+  const j=await resp.json().catch(()=>({}));
+  if(!resp.ok){ if(msg){ msg.className='msg err'; msg.textContent=j.detail||'could not cancel'; } return; }
+  _run(id);
+}
+async function retryRun(id){
+  const msg=document.getElementById('run-msg');
+  if(msg){ msg.className='msg'; msg.textContent='retrying…'; }
+  const resp=await fetch(`/api/runs/${id}/retry`,{method:'POST'});
+  const j=await resp.json().catch(()=>({}));
+  if(!resp.ok){
+    if(msg){ msg.className='msg err';
+      msg.textContent=resp.status===409?'retry window expired (runs are retryable for ~1 hour)':(j.detail||'could not retry'); }
+    return;
+  }
+  openRun(j.run_id);
+}
+
+// Summary (A5): the same rollup the GitHub PR comment uses. Lazy-loaded the first time the
+// disclosure is opened (ontoggle fires on open *and* close) so a running run isn't re-fetched
+// on every ~2.5s poll — once loaded for this run id, re-opening just reveals the cached markup.
+let summaryLoadedFor=null;
+async function onSummaryToggle(id, el){
+  if(!el.open || summaryLoadedFor===id) return;
+  summaryLoadedFor=id;
+  const body=document.getElementById('summary-body');
+  const rep=await api(`/api/runs/${id}/report`);
+  const s=rep.summary;
+  const badgeClass=s.overall==='pass'?'ok':(['running','incomplete','cancelled'].includes(s.overall)?s.overall:'fail');
+  const headline=s.overall==='pass'?`${s.passed}/${s.total} passed`:s.overall;
+  const rows=s.cases.map((c,i)=>`<div class="lrow grid-tests" style="cursor:default">
+      <div class="num">${i+1}</div><div class="nm">${c.test}</div><div class="r">${sico(c.status)} ${statusText(c.status)}</div></div>`).join("");
+  body.innerHTML=`<p class="tcount" style="margin:0 0 10px">${s.skill} @ <code class="sha">${s.commit}</code> · suite: ${s.suite} · ${s.model} (effort=${s.effort})</p>
+   <div style="margin:0 0 14px"><span class="badge ${badgeClass}">${headline}</span></div>
+   <div class="ghead grid-tests"><div>#</div><div>Test</div><div class="c">Result</div></div>
+   ${rows||'<div class="empty">No cases.</div>'}`;
 }
 
 async function _case(id){ poll="case:"+id; tabnav();
@@ -385,6 +459,7 @@ async function _case(id){ poll="case:"+id; tabnav();
 
 let suiteNewOpen=false, lastSuiteView=null;
 async function _suites(){ poll=""; tabnav(); lastSuiteView=null;
+  if(!canWrite()) suiteNewOpen=false;   // can't open a write-only form while signed out
   set(`<div class="empty">Loading…</div>`);
   const [suites, tests] = await Promise.all([api(`/api/suites?skill=${skill()}`), api(`/api/tests?skill=${skill()}`)]);
   const rowsHtml = suites.map(s=>{
@@ -392,7 +467,7 @@ async function _suites(){ poll=""; tabnav(); lastSuiteView=null;
     return `<div class="lrow" style="grid-template-columns:1fr auto auto;${greyed?'color:var(--mut)':''}" onclick="openSuite('${s.id}')">
       <div class="nm">${s.name}${s.is_default?' <span class="sub">(all tests)</span>':''}</div>
       <div class="mid">${s.count===0?'no tests onboarded yet':s.count+' test'+(s.count===1?'':'s')}</div>
-      <div class="r">${s.is_default?'':`<a onclick="event.stopPropagation();deleteSuite('${s.id}')" style="color:var(--mut);cursor:pointer">delete</a>`}</div>
+      <div class="r">${s.is_default||!canWrite()?'':`<a onclick="event.stopPropagation();deleteSuite('${s.id}')" style="color:var(--mut);cursor:pointer">delete</a>`}</div>
     </div>`;
   }).join("");
   const newForm = suiteNewOpen ? `<div class="form" style="margin-top:14px">
@@ -403,8 +478,9 @@ async function _suites(){ poll=""; tabnav(); lastSuiteView=null;
      <div class="actions"><button class="btn btn-primary" onclick="createSuite()">Create</button>
         <button class="btn btn-ghost" onclick="suiteNewOpen=false;_suites()">Cancel</button><span class="msg" id="suite-msg"></span></div>
    </div>` : '';
+  const newSuiteBtn=canWrite()?'<button class="btn btn-primary" onclick="suiteNewOpen=true;_suites()">New suite</button>':'';
   set(`<div class="toolbar"><h2>Test suites</h2><div class="spacer"></div>
-      <button class="btn btn-primary" onclick="suiteNewOpen=true;_suites()">New suite</button></div>
+      ${newSuiteBtn}</div>
    ${rowsHtml}${newForm}`);
 }
 async function createSuite(){
@@ -499,9 +575,19 @@ async function _help(){ poll=""; tabnav();
    <p class="note">A run evaluates the selected test suite for the skill at one commit (default suite = every onboarded test).</p>`);
 }
 
+function renderAuthbar(){
+  const bar=document.getElementById('authbar'); if(!bar) return;
+  bar.innerHTML = !AUTH_ENABLED ? '' :
+    CURRENT_USER ? `<span style="color:var(--mut)">${CURRENT_USER}</span> <a onclick="signOut()" style="margin-left:10px">Sign out</a>`
+                 : `<a href="/auth/login">Sign in with GitHub</a>`;
+}
+async function signOut(){ await fetch('/auth/logout',{method:'POST'}); location.reload(); }
+
 async function boot(){
-  SKILLS=await api('/api/skills');
+  const [skillsResp, who] = await Promise.all([api('/api/skills'), api('/api/whoami')]);
+  SKILLS=skillsResp; AUTH_ENABLED=who.auth_enabled; CURRENT_USER=who.user;
   document.getElementById('skill').innerHTML=SKILLS.map(s=>`<option value="${s.id}">${s.name}</option>`).join("");
+  renderAuthbar();
   route();
 }
 boot();

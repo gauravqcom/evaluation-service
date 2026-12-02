@@ -68,3 +68,29 @@ def run_mock():
         return run_id
 
     return _go
+
+
+@pytest.fixture
+def run_mock_test():
+    """Like `run_mock`, generalized to any onboarded test_id (run_mock is hardcoded to py-01).
+    Returns a function(test_id, outcome, device_required=False) -> run_id."""
+    import asyncio
+    import uuid
+    from app import models
+    from app.db import SessionLocal
+
+    def _go(test_id, outcome, device_required=False):
+        seed.seed_if_empty()
+        run_id = f"run-test-{uuid.uuid4().hex[:6]}"
+        s = SessionLocal()
+        test = s.query(models.Test).filter_by(id=test_id).one()
+        s.add(models.Run(id=run_id, skill_id=test.skill_id, source_kind="git",
+                         version="HEAD", resolved_sha="deadbeef", model="claude-sonnet-5",
+                         effort="low", device_required=device_required, mock=outcome,
+                         suite_label="Default", status="running"))
+        s.add(models.Case(id=f"case-{run_id}-0", run_id=run_id, test_id=test_id, status="pending"))
+        s.commit(); s.close()
+        asyncio.run(executor.run_executor(run_id))
+        return run_id
+
+    return _go

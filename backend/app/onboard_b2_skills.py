@@ -127,6 +127,30 @@ SELECTIONS: dict[str, list[tuple[str, str, Path, Path, list[str]]]] = {
 
 SUITE_NAME = "Comprehensive"
 
+# Mirrors seed.py's _populate() skill rows. onboard_test only ever inserts Test/Golden rows, so
+# a DB that predates the gst-launch/gst-c profile split (skill_id "gst-launch"/"gst-c" didn't
+# exist yet) would otherwise end up with Test rows pointing at a skill_id with no Skill row.
+# Additive only -- never touches/removes any pre-existing skill row.
+_CANONICAL_SKILLS = {
+    "py": "qimsdk-python-app-builder",
+    "cpp": "qimsdk-cpp-app-builder",
+    "gst-launch": "qimsdk-gstreamer-app-builder (gst-launch)",
+    "gst-c": "qimsdk-gstreamer-app-builder (native C)",
+}
+
+
+def _ensure_skills(verbose: bool = True) -> None:
+    s = SessionLocal()
+    try:
+        for skill_id, name in _CANONICAL_SKILLS.items():
+            if s.get(models.Skill, skill_id) is None:
+                s.add(models.Skill(id=skill_id, name=name))
+                if verbose:
+                    print(f"added missing skill row: {skill_id} ({name})")
+        s.commit()
+    finally:
+        s.close()
+
 
 def _suite_id(skill_id: str) -> str:
     # deterministic (not the API's random suite-<hex>) so re-running this module updates the
@@ -190,6 +214,7 @@ def build_suites(results: list[dict], verbose: bool = True) -> dict[str, str]:
 
 
 def main() -> None:
+    _ensure_skills()
     results = onboard_all()
     build_suites(results)
 

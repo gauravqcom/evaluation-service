@@ -1,0 +1,8 @@
+{
+  "output_files": [
+    "obj_detect_out.mp4"
+  ],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-cpp-app-builder/AI_10_single_stream_object_detection.md",
+  "golden_reference": "skills/prod/qimsdk-cpp-app-builder/references/pipeline-cache/cpp-app/qimsdk_test_object_detection_file_output/main.cc"
+}

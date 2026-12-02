@@ -1,0 +1,8 @@
+{
+  "output_files": [
+    "event-output.mp4"
+  ],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-gstreamer-app-builder/c-app/AI_04_event_triggered_recording.md",
+  "golden_reference": "skills/prod/qimsdk-gstreamer-app-builder/references/pipeline-cache/native-c/gst-ai-event-encoder-conditional-recording/main.c"
+}

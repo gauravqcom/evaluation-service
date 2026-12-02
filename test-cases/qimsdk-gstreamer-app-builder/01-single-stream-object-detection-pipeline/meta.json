@@ -1,0 +1,8 @@
+{
+  "output_files": [
+    "obj_detect_out.mp4"
+  ],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-gstreamer-app-builder/gst-launch/AI_01_single_stream_object_detection.md",
+  "golden_reference": "skills/prod/qimsdk-gstreamer-app-builder/references/pipeline-cache/gst-launch/object_detection_encode_to_file.sh"
+}

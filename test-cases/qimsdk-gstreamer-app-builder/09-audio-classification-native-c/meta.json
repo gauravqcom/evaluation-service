@@ -1,0 +1,6 @@
+{
+  "output_files": [],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-gstreamer-app-builder/c-app/AI_06_audio_classification.md",
+  "golden_reference": "skills/prod/qimsdk-gstreamer-app-builder/references/pipeline-cache/native-c/gst-ai-audio-classification-cpu/main.c"
+}

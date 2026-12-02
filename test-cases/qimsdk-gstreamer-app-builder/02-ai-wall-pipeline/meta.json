@@ -1,0 +1,6 @@
+{
+  "output_files": [],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-gstreamer-app-builder/gst-launch/AI_02_ai_wall.md",
+  "golden_reference": "skills/prod/qimsdk-gstreamer-app-builder/references/pipeline-cache/gst-launch/ai_wall.sh"
+}

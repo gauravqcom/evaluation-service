@@ -1,0 +1,6 @@
+{
+  "output_files": [],
+  "device_required": false,
+  "source_prompt": "sample-prompts/qimsdk-cpp-app-builder/AI_02_mlbin_ppe_daisy_chain_display.md",
+  "golden_reference": "skills/prod/qimsdk-cpp-app-builder/references/pipeline-cache/cpp-app/qimsdk_test_mlbin_ppe/main.cc"
+}
