@@ -16,21 +16,29 @@ def run_rollup(run: models.Run) -> dict:
     total = len(cases)
     passed = sum(1 for c in cases if c.status == "ok")
     failed = sum(1 for c in cases if c.status == "fail")
+    cancelled = sum(1 for c in cases if c.status == "cancelled")
     pending = sum(1 for c in cases if c.status in ("pending", "running"))
+    # overall mirrors repository._run_status so the dashboard and PR comment never disagree:
+    # running if any unfinished; else fail if any failed; else cancelled if every case was
+    # cancelled; else pass. A no-pass run is never reported as "pass".
     if pending:
         overall = "running"
     elif total == 0:
         overall = "incomplete"
-    elif failed == 0:
-        overall = "pass"
-    else:
+    elif failed:
         overall = "fail"
-    return {"total": total, "passed": passed, "failed": failed, "pending": pending,
-            "overall": overall}
+    elif cancelled == total:
+        overall = "cancelled"
+    elif passed == 0:
+        overall = "cancelled" if cancelled else "incomplete"
+    else:
+        overall = "pass"
+    return {"total": total, "passed": passed, "failed": failed, "cancelled": cancelled,
+            "pending": pending, "overall": overall}
 
 
 _EMOJI = {"pass": "✅", "fail": "❌", "running": "⏳", "incomplete": "⚪",
-          "ok": "✅", "skip": "⚪"}
+          "cancelled": "🚫", "ok": "✅", "skip": "⚪"}
 
 
 def render_comment(run: models.Run) -> str:

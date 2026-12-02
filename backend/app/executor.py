@@ -609,3 +609,4 @@ async def run_executor(run_id: str):
         seams.report(run)
     except Exception:
         pass   # reporting must never fail a completed run
+    _CANCELLED.discard(run_id)   # run is over; drop its cancel flag so the set can't grow forever

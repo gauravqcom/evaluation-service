@@ -18,6 +18,42 @@ def test_report_404_for_unknown_run(client):
     assert client.get("/api/runs/does-not-exist/report").status_code == 404
 
 
+def test_rollup_all_cancelled_is_not_pass(client):
+    """An all-cancelled run must NOT roll up to 'pass' (it's 0/N passed) — it reports 'cancelled',
+    matching repository._run_status so the dashboard and PR comment agree."""
+    from app import models, reports
+    from app.db import SessionLocal
+    s = SessionLocal()
+    rid = "run-allcxl-test"
+    s.add(models.Run(id=rid, skill_id="py", source_kind="git", version="H", resolved_sha="abc",
+                     model="m", effort="low", device_required=False, suite_label="Default", status="done"))
+    for i in range(2):
+        s.add(models.Case(id=f"c-{rid}-{i}", run_id=rid, test_id="py-01",
+                          status="cancelled", verdict="cancelled"))
+    s.commit()
+    r = s.get(models.Run, rid)
+    roll = reports.run_rollup(r)
+    s.close()
+    assert roll["overall"] == "cancelled"
+    assert roll["passed"] == 0
+
+
+def test_rollup_mixed_with_fail_is_fail(client):
+    from app import models, reports
+    from app.db import SessionLocal
+    s = SessionLocal()
+    rid = "run-mixed-test"
+    s.add(models.Run(id=rid, skill_id="py", source_kind="git", version="H", resolved_sha="abc",
+                     model="m", effort="low", device_required=False, suite_label="Default", status="done"))
+    for i, st in enumerate(["ok", "cancelled", "fail"]):
+        s.add(models.Case(id=f"c-{rid}-{i}", run_id=rid, test_id="py-01", status=st, verdict=st))
+    s.commit()
+    r = s.get(models.Run, rid)
+    roll = reports.run_rollup(r)
+    s.close()
+    assert roll["overall"] == "fail"
+
+
 def test_naming_scheme(client):
     # run ids are run-<skill>-<hex>; case ids are case-<run_id>-<n>; suite ids suite-<hex>
     rr = client.post("/api/runs", json={
