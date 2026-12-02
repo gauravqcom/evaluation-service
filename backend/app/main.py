@@ -342,6 +342,8 @@ async def cancel_run(run_id: str, repo: Repository = Depends(get_repo), user: st
     run = repo.s.get(models.Run, run_id)
     if not run:
         raise HTTPException(404, "run not found")
+    if run.status != "running":
+        raise HTTPException(409, f"run is not running (status: {run.status}) — nothing to cancel")
     n = executor.cancel_run(run_id)
     return {"ok": True, "cancelled_cases": n}
 
@@ -355,6 +357,12 @@ async def retry_run(run_id: str, repo: Repository = Depends(get_repo), user: str
         raise HTTPException(409, "run is still in progress")
     if old.finished_at and (datetime.utcnow() - old.finished_at).total_seconds() > RETRY_WINDOW_S:
         raise HTTPException(409, "retry window has expired (runs are retryable for ~1 hour)")
+    # same pre-run device health gate as start_run: don't relaunch a device-required run against a
+    # device that has since gone down (else every retried case fails slowly — the gate's whole point).
+    if old.device_required:
+        healthy, detail = seams.device_health(old.mock)
+        if not healthy:
+            raise HTTPException(503, f"device not ready: {detail}")
     # a retry is a NEW run with the same resolved request — same skill/commit/suite/model/mock.
     old_cases = list(old.cases)
     new_id = f"run-{old.skill_id}-{uuid.uuid4().hex[:6]}"

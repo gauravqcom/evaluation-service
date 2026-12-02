@@ -114,14 +114,19 @@ def onboard_test(skill_id: str, slug: str, title: str, prompt_text: str, meta: d
 
     prompt_path = f"test-cases/{folder}/{case_dir.name}/prompt.md"
 
-    needs_golden = False
     if golden_elements is not None:
         elements = golden_elements
     elif cache_artifact_path:
+        if not Path(cache_artifact_path).is_file():
+            # a wrong/missing reference path must NOT silently yield an empty (always-passing)
+            # golden — fail loudly so a bad onboarding can't masquerade as complete
+            raise FileNotFoundError(f"cache_artifact_path not found: {cache_artifact_path}")
         elements = harvest_golden(cache_artifact_path, skill_id)
     else:
         elements = {"imsdk": [], "opensource": []}
-        needs_golden = True
+    # an empty element set (from any source) is an incomplete golden: a test with no required
+    # elements passes vacuously for any generated code. Flag it rather than ship a false pass.
+    needs_golden = not (elements.get("imsdk") or elements.get("opensource"))
 
     s = SessionLocal()
     try:

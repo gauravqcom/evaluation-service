@@ -382,8 +382,9 @@ async function retryRun(id){
   const resp=await fetch(`/api/runs/${id}/retry`,{method:'POST'});
   const j=await resp.json().catch(()=>({}));
   if(!resp.ok){
-    if(msg){ msg.className='msg err';
-      msg.textContent=resp.status===409?'retry window expired (runs are retryable for ~1 hour)':(j.detail||'could not retry'); }
+    // the backend returns the real reason in detail (still running / window expired / device
+    // not ready) — surface it verbatim instead of guessing from the status code
+    if(msg){ msg.className='msg err'; msg.textContent=j.detail||'could not retry'; }
     return;
   }
   openRun(j.run_id);
@@ -496,7 +497,12 @@ async function createSuite(){
   suiteNewOpen=false; _suites();
 }
 async function deleteSuite(id){
-  await fetch(`/api/suites/${id}`,{method:'DELETE'});
+  const r=await fetch(`/api/suites/${id}`,{method:'DELETE'});
+  if(!r.ok){
+    const j=await r.json().catch(()=>({}));
+    alert(j.detail||`could not delete suite (HTTP ${r.status})`);
+    return;
+  }
   _suites();
 }
 

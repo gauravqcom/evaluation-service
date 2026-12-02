@@ -102,6 +102,29 @@ def test_onboard_without_golden_input_is_flagged_needs_golden(client, cleanup_on
         s.close()
 
 
+def test_bad_cache_path_raises_not_silent_empty_golden(client, cleanup_onboarded):
+    """Review fix #6: a missing/unreadable cache_artifact_path must raise, never silently produce
+    an empty (always-passing) golden flagged as complete."""
+    import pytest
+    slug = "onboard-bad-ref"
+    cleanup_onboarded.append(("py", slug))
+    with pytest.raises(FileNotFoundError):
+        onboard.onboard_test("py", slug, "bad ref", "prompt\n", {},
+                             cache_artifact_path="Z:/does-not-exist.py")
+
+
+def test_empty_harvest_is_flagged_needs_golden(client, cleanup_onboarded, tmp_path):
+    """Review fix #6: even a readable reference that yields zero elements must set needs_golden
+    (an empty golden passes vacuously for any code)."""
+    empty = tmp_path / "empty_ref.py"
+    empty.write_text("# no Element() calls here\nx = 1\n", encoding="utf-8")
+    slug = "onboard-empty-harvest"
+    cleanup_onboarded.append(("py", slug))
+    info = onboard.onboard_test("py", slug, "empty harvest", "prompt\n", {},
+                                cache_artifact_path=str(empty))
+    assert info["needs_golden"] is True
+
+
 def test_golden_harvest_from_reference_source(tmp_path):
     """Deterministic harvest: extract_elements (the same function static_grade uses) run over
     a small reference source file containing python Element(...) calls."""
