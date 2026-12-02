@@ -53,9 +53,12 @@ PROPS = {"Input": "car_static.mp4", "Model": "yolox_quantized.tflite",
 
 def _populate(s) -> None:
     """Insert the demo data into an open session (caller commits/closes)."""
+    # skill rows match the SkillProfile keys (skills.PROFILES). gstreamer is two profiles
+    # (gst-launch / gst-c) sharing one builder skill, grouped in the UI by display name.
     skills = [models.Skill(id="py", name="qimsdk-python-app-builder"),
-              models.Skill(id="gst", name="qimsdk-gstreamer-app-builder"),
-              models.Skill(id="cpp", name="qimsdk-cpp-app-builder")]
+              models.Skill(id="cpp", name="qimsdk-cpp-app-builder"),
+              models.Skill(id="gst-launch", name="qimsdk-gstreamer-app-builder (gst-launch)"),
+              models.Skill(id="gst-c", name="qimsdk-gstreamer-app-builder (native C)")]
     s.add_all(skills)
 
     test = models.Test(id="py-01", skill_id="py", slug="01-single-stream-object-detection",

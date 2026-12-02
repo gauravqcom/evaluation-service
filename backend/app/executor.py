@@ -266,7 +266,7 @@ async def generate(prompt_text: str, skill_dir: Path, workdir: Path, model: str,
 
 def extract_elements(entry_file: Path, profile: skills.SkillProfile) -> dict:
     src = entry_file.read_text(encoding="utf-8", errors="replace") if entry_file.is_file() else ""
-    facts = sorted(set(re.findall(profile.element_pattern, src)))
+    facts = sorted(set(profile.extractor(src)))
     imsdk = [e for e in facts if e.startswith(profile.imsdk_prefixes)]
     opensrc = [e for e in facts if e not in imsdk]
     return {"imsdk": imsdk, "opensource": opensrc}
