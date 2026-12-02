@@ -1,5 +1,10 @@
 # MICROPLAN — executable task breakdown
 
+> **EXECUTED on branch `build/evaluator-full` (2026-11-30).** Batches 0–3 complete and committed;
+> Batch 4 (C2) verified ready under mock + live HTTP; **Batch 5 (C3 deploy) is the only remaining
+> task** — see [`../DEPLOY.md`](../DEPLOY.md). 81 tests pass, mock-by-default. Task statuses noted
+> inline below.
+
 The ordered, file-level task list the autonomous fan-out runs from. Every task names the exact
 files to touch, the concrete steps, and the acceptance test that proves it. Grounded in the real
 codebase (line references are from `master` at plan time; re-confirm before editing).

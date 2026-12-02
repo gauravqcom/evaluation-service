@@ -4,6 +4,34 @@ What exists, what runs, what's still pending. For the "why" behind any design de
 [`../DESIGN.md`](../DESIGN.md); for how we got here, see [`CHANGELOG.md`](CHANGELOG.md) and
 [`SIMPLIFICATION.md`](SIMPLIFICATION.md).
 
+## Autonomous build pass (branch `build/evaluator-full`) — everything except deploy
+
+The full `PLAN.md`/`MICROPLAN.md` was executed on this machine, tested at every step, up to (not
+including) the deploy to `ay-300d-linux2-ai`. **81 tests pass, mock-by-default.** Committed in
+batches:
+- **Batch 0** — four-seam real/mock architecture (`seams.py`/`mocks.py`), `pytest` harness
+  (isolated throwaway DB, `EVAL_MOCK`), per-run `mock` column, DATABASE_URL config, async-safe DB
+  writes, readiness docs.
+- **Batch 1** — A1 device health gate; A2 backend-owned PR reporting (`reports.py`/`github.py` +
+  `.github/workflows/eval-pr.yml`/`eval-release.yml`); B1 non-destructive test-onboarding tool +
+  `POST /api/tests`.
+- **Batch 2** — A3 cancel(queued)/retry(1h window); A4 GitHub-OAuth auth (reads open, writes gated,
+  loopback/service-token exemption); A5 shared run-report renderer + `/api/runs/{id}/report`; the
+  dashboard UI for all of A3/A4/A5 (cancel/retry/summary/auth-bar/animated states); B2 extractor
+  functions + cpp/gst-launch/gst-c profiles; B2/B3 15 onboarded tests (goldens harvested from
+  reference artifacts, all non-empty) + comprehensive suites.
+- **Batch 3** — C1 device runners for all four modes (P/A/C/D), shared `_grade_result`, build-phase
+  + `build_passed` gate for C/D, `python`→`python3`.
+- **Batch 4 (C2)** — verified *ready*: real-mode seam wiring confirmed, Claude SDK importable, live
+  uvicorn server drives a full mock run + report end-to-end over HTTP. Real Claude/device runs
+  themselves happen on the box (no device attached here).
+
+**Remaining: C3 deploy only** — the hard-gated last task, runbook in [`../DEPLOY.md`](../DEPLOY.md).
+
+Known caveats carried forward: stale `gst` skill row in the dev `data/eval.db` (fresh-seed on
+deploy); `gst-c-07` golden is noisier than the rest; `datetime.utcnow()` deprecation warnings
+(pre-existing, harmless).
+
 ## Shipped and working
 
 - **Pipeline**: provision pinned skill → generate app (Claude Agent SDK) → static grade →
