@@ -6,7 +6,7 @@ already shows full detail; this is the shareable summary, not a third data model
 """
 from __future__ import annotations
 
-from . import models
+from . import config, models
 
 
 def run_rollup(run: models.Run) -> dict:
@@ -42,20 +42,28 @@ _EMOJI = {"pass": "✅", "fail": "❌", "running": "⏳", "incomplete": "⚪",
 
 
 def render_comment(run: models.Run) -> str:
-    """Markdown PR comment for a finished run. Consistent, scannable, no fluff."""
+    """Markdown PR comment for a finished run. Named plainly (skill display name, labeled commit)
+    so it's self-explanatory to someone with no context on this tool — not internal ids."""
     r = run_rollup(run)
-    head = (f"{_EMOJI.get(r['overall'], '')} **Skill eval {r['overall'].upper()}** — "
-            f"`{run.skill_id}` @ `{(run.resolved_sha or '')[:10]}` · suite: {run.suite_label}")
+    skill_name = run.skill.name if run.skill else run.skill_id   # e.g. "qimsdk-python-app-builder"
+    commit = (run.resolved_sha or "")[:10]
+    head = f"{_EMOJI.get(r['overall'], '')} **QIM SDK Skill Evaluator — {r['overall'].upper()}**"
+    meta = f"Skill: **{skill_name}** · Commit: `{commit}` · Suite: {run.suite_label}"
     summary = f"{r['passed']}/{r['total']} cases passed"
     if r["failed"]:
         summary += f", {r['failed']} failed"
-    lines = [head, "", summary, "", "| Case | Result |", "|---|---|"]
+    lines = [head, "", meta, summary, "", "| Case | Result |", "|---|---|"]
     for c in run.cases:
         label = c.test.title if c.test else c.id
         lines.append(f"| {label} | {_EMOJI.get(c.status, '')} {c.status} |")
     model = f"{run.model} (effort={run.effort})"
-    lines += ["", f"<sub>model: {model} · run `{run.id}`</sub>"]
+    lines += ["", f"<sub>model: {model} · [full run detail]({_dashboard_link(run)})</sub>"]
     return "\n".join(lines)
+
+
+def _dashboard_link(run: models.Run) -> str:
+    base = config.get("DASHBOARD_URL") or "http://127.0.0.1:8000"
+    return f"{base.rstrip('/')}/#run/{run.id}"
 
 
 def render_summary(run: models.Run) -> dict:
@@ -63,7 +71,8 @@ def render_summary(run: models.Run) -> dict:
     as the PR comment."""
     r = run_rollup(run)
     return {
-        "run_id": run.id, "skill": run.skill_id, "commit": (run.resolved_sha or "")[:10],
+        "run_id": run.id, "skill": run.skill.name if run.skill else run.skill_id,
+        "commit": (run.resolved_sha or "")[:10],
         "suite": run.suite_label, "model": run.model, "effort": run.effort,
         "overall": r["overall"], "passed": r["passed"], "failed": r["failed"], "total": r["total"],
         "cases": [{"test": (c.test.title if c.test else c.id), "status": c.status,

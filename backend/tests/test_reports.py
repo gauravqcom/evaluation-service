@@ -11,7 +11,9 @@ def test_report_endpoint_shape(client):
     s = body["summary"]
     assert s["run_id"] == "run-py-1" and s["overall"] == "pass"
     assert s["total"] == 1 and s["passed"] == 1
-    assert "Skill eval" in body["comment_md"]
+    assert s["skill"] == "qimsdk-python-app-builder"   # the real skill name, not the internal id "py"
+    assert "QIM SDK Skill Evaluator" in body["comment_md"]
+    assert "qimsdk-python-app-builder" in body["comment_md"]
 
 
 def test_report_404_for_unknown_run(client):

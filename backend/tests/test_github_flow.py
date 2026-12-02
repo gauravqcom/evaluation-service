@@ -43,9 +43,11 @@ def test_render_comment_format():
         md = reports.render_comment(run)
     finally:
         s.close()
-    assert "Skill eval" in md
+    assert "QIM SDK Skill Evaluator" in md
     assert "| Case | Result |" in md              # the table header
-    assert "run `run-py-1`" in md                 # footer identifies the run
+    assert "qimsdk-python-app-builder" in md      # the real skill name, not the internal id "py"
+    assert "Commit:" in md and "Skill:" in md     # labeled, not a bare backticked hash/id
+    assert "run-py-1" in md                       # the run is still identifiable (via the dashboard link)
 
 
 def test_rollup_counts():
