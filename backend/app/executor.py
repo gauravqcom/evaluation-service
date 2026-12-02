@@ -362,69 +362,106 @@ def device_stage(profile: skills.SkillProfile, case_id: str, workdir: Path,
     return runner(case_id, workdir, output_files, step_id)
 
 
-def _device_stage_mode_p(case_id: str, workdir: Path, output_files: list[str], step_id) -> tuple[str, str]:
-    """Mode P: push a Python main.py, run it, pull the output. No build step."""
-    import threading
+# Markers worth surfacing in the live log, across modes (P/A share most; C/D add build lines).
+_DEVICE_MARKERS = ("PLAYING", "[run]", "[pull]", "[ssh]", "[P2]", "result:", "moov",
+                   "Error", "FAIL", "Done", "[build]", "[cross-compile]", "[sdk]", "build_passed")
+# first cross-compile (SDK download + qimsdk clone + build) far exceeds a plain deploy, so C/D get
+# a longer wall-clock budget than the P/A deploy watchdog.
+_BUILD_TIMEOUT_S = max(DEVICE_TIMEOUT_S, 1800)
 
-    def log(cls, line):
-        _append_step(step_id, [[cls, line]])
 
-    try:
-        device_clean(output_files)
-        log("m", f"cleaned {len(output_files)} output path(s) on device")
-    except Exception as ex:
-        log("y", f"cleanup warning: {str(ex)[:80]}")
-
-    pf = subprocess.run(["python", str(DEPLOY_REF / "preflight_check.py"), "--mode", "P",
-                         "--artifact-path", str(workdir)], cwd=str(DEPLOY_CWD), capture_output=True, text=True)
-    if pf.returncode != 0:
-        for l in (pf.stdout + pf.stderr).strip().splitlines()[-3:]:
-            log("r", l.strip()[:120])
-        log("r", "preflight failed")
+def _grade_result(result: dict, needs_build: bool) -> tuple[str, str]:
+    """Shared (runs_status, output_status) grading from a deploy result.json. One function so the
+    runner and its tests agree. C/D additionally require a successful build (P/A report 'N/A')."""
+    if needs_build and result.get("build_passed") not in (True, "N/A", None):
         return "fail", "skip"
-    log("g", "preflight passed")
-
-    # stream deploy output line-by-line, with a watchdog timeout
-    proc = subprocess.Popen(["python", str(DEPLOY_REF / "deploy_mode_p.py"), "--artifact-path", str(workdir)],
-                            cwd=str(DEPLOY_CWD), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
-    killed = {"v": False}
-    timer = threading.Timer(DEVICE_TIMEOUT_S, lambda: (killed.__setitem__("v", True), proc.kill()))
-    timer.start()
-    try:
-        for l in proc.stdout:
-            l = l.rstrip()
-            if any(k in l for k in ("PLAYING", "[run]", "[pull]", "[ssh]", "[P2]", "result:", "moov", "Error", "FAIL", "Done")):
-                log("g" if ("PLAYING" in l or "Done" in l or "pull" in l) else "", l.strip()[:120])
-    finally:
-        proc.wait()
-        timer.cancel()
-    if killed["v"]:
-        log("r", f"device stage timed out after {DEVICE_TIMEOUT_S}s — killed")
+    if not bool(result.get("playing_reached")):
         return "fail", "skip"
+    if result.get("output_file_size") and result.get("failure_reason") is None:
+        return "pass", "pass"
+    return "pass", "fail"
 
-    res_dir = DEPLOY_CWD / "outputs" / "deploy" / workdir.name
-    runs_status, out_status = "fail", "skip"
-    rj = res_dir / "result.json"
-    if rj.is_file():
+
+def _make_device_runner(mode: str, script: str, needs_build: bool):
+    """Build a DEVICE_RUNNERS entry. P/A deploy-and-run (no build); C/D run the build phase first
+    (`--phase build` then `--phase run`) and additionally gate on build_passed. All modes share the
+    preflight → stream-with-watchdog → read result.json shape and the same result.json schema
+    (see qimsdk-deploy references/result-format.md)."""
+
+    def runner(case_id: str, workdir: Path, output_files: list[str], step_id) -> tuple[str, str]:
+        import threading
+
+        def log(cls, line):
+            _append_step(step_id, [[cls, line]])
+
+        try:
+            device_clean(output_files)
+            log("m", f"cleaned {len(output_files)} output path(s) on device")
+        except Exception as ex:
+            log("y", f"cleanup warning: {str(ex)[:80]}")
+
+        pf = subprocess.run(["python3", str(DEPLOY_REF / "preflight_check.py"), "--mode", mode,
+                             "--artifact-path", str(workdir)], cwd=str(DEPLOY_CWD),
+                            capture_output=True, text=True)
+        if pf.returncode != 0:
+            for l in (pf.stdout + pf.stderr).strip().splitlines()[-3:]:
+                log("r", l.strip()[:120])
+            log("r", "preflight failed")
+            return "fail", "skip"
+        log("g", "preflight passed")
+
+        # phases: C/D build then run; P/A just run. Each phase streams with a watchdog.
+        phases = [("build", _BUILD_TIMEOUT_S), ("run", DEVICE_TIMEOUT_S)] if needs_build \
+            else [(None, DEVICE_TIMEOUT_S)]
+        for phase, budget in phases:
+            cmd = ["python3", str(DEPLOY_REF / script), "--artifact-path", str(workdir)]
+            if phase:
+                cmd += ["--phase", phase]
+                log("m", f"[{phase}] starting")
+            proc = subprocess.Popen(cmd, cwd=str(DEPLOY_CWD), stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1)
+            killed = {"v": False}
+            timer = threading.Timer(budget, lambda: (killed.__setitem__("v", True), proc.kill()))
+            timer.start()
+            try:
+                for l in proc.stdout:
+                    l = l.rstrip()
+                    if any(k in l for k in _DEVICE_MARKERS):
+                        good = any(k in l for k in ("PLAYING", "Done", "pull", "build_passed"))
+                        log("g" if good else "", l.strip()[:120])
+            finally:
+                rc = proc.wait()
+                timer.cancel()
+            if killed["v"]:
+                log("r", f"device stage timed out after {budget}s — killed")
+                return "fail", "skip"
+            if rc != 0 and phase == "build":
+                log("r", "build phase failed")
+                return "fail", "skip"
+
+        res_dir = DEPLOY_CWD / "outputs" / "deploy" / workdir.name
+        rj = res_dir / "result.json"
+        if not rj.is_file():
+            return "fail", "skip"
         r = json.loads(rj.read_text())
-        playing = bool(r.get("playing_reached"))
-        runs_status = "pass" if playing else "fail"
-        if not playing:
-            out_status = "skip"
-        elif r.get("output_file_size") and r.get("failure_reason") is None:
-            out_status = "pass"
-        else:
-            out_status = "fail"
+        runs_status, out_status = _grade_result(r, needs_build)
+        if needs_build and r.get("build_passed") not in (True, "N/A", None):
+            log("r", "build_passed is false")
         dio = workdir / "device-io"; dio.mkdir(exist_ok=True)
         for name in ("output.mp4", "device.log", "result.json"):
             src = res_dir / name
             if src.is_file():
                 shutil.copy(src, dio / name)
-    return runs_status, out_status
+        return runs_status, out_status
+
+    return runner
 
 
-DEVICE_RUNNERS["P"] = _device_stage_mode_p
+# P (python) and A (gst-launch) deploy-and-run, no build. C (native gst C) and D (C++) build first.
+DEVICE_RUNNERS["P"] = _make_device_runner("P", "deploy_mode_p.py", needs_build=False)
+DEVICE_RUNNERS["A"] = _make_device_runner("A", "deploy_mode_a.py", needs_build=False)
+DEVICE_RUNNERS["C"] = _make_device_runner("C", "deploy_mode_c.py", needs_build=True)
+DEVICE_RUNNERS["D"] = _make_device_runner("D", "deploy_mode_d.py", needs_build=True)
 
 
 # ---------- orchestration ----------
