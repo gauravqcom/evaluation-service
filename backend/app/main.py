@@ -15,12 +15,12 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import config, executor, models, onboard, seams
+from . import auth, config, executor, models, onboard, seams
 from .db import SessionLocal, init_db
 from .repository import Repository
 
@@ -55,6 +55,53 @@ def get_repo():
         s.close()
 
 
+# ---- auth: reads are open; writes require sign-in (see app/auth.py). GitHub OAuth sets a signed
+# session cookie. When AUTH_ENABLED is off (dev/test default) these still work but gate nothing. ----
+@app.get("/api/whoami")
+def whoami(request: Request):
+    return {"user": auth.current_user(request), "auth_enabled": auth.auth_enabled()}
+
+
+@app.get("/auth/login")
+def auth_login():
+    client_id = config.get("GITHUB_OAUTH_CLIENT_ID")
+    if not client_id:
+        raise HTTPException(503, "GitHub OAuth is not configured (set GITHUB_OAUTH_CLIENT_ID)")
+    return RedirectResponse(
+        f"https://github.com/login/oauth/authorize?client_id={client_id}&scope=read:user")
+
+
+@app.get("/auth/callback")
+def auth_callback(code: str):
+    import httpx
+    client_id = config.get("GITHUB_OAUTH_CLIENT_ID")
+    secret = config.get("GITHUB_OAUTH_CLIENT_SECRET")
+    if not client_id or not secret:
+        raise HTTPException(503, "GitHub OAuth is not configured")
+    tok = httpx.post("https://github.com/login/oauth/access_token",
+                     headers={"Accept": "application/json"},
+                     data={"client_id": client_id, "client_secret": secret, "code": code},
+                     timeout=15).json()
+    access = tok.get("access_token")
+    if not access:
+        raise HTTPException(401, "GitHub OAuth exchange failed")
+    me = httpx.get("https://api.github.com/user",
+                   headers={"Authorization": f"Bearer {access}"}, timeout=15).json()
+    username = me.get("login")
+    if not username:
+        raise HTTPException(401, "could not read GitHub identity")
+    resp = RedirectResponse("/")
+    resp.set_cookie(auth.COOKIE, auth.sign(username), httponly=True, samesite="lax")
+    return resp
+
+
+@app.post("/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
 # ---- API (read-only in phase 1/2) ----
 @app.get("/api/skills")
 def skills(repo: Repository = Depends(get_repo)):
@@ -70,7 +117,7 @@ def tests(skill: str, repo: Repository = Depends(get_repo)):
 # seed-only). Mirrors create_suite's thin validate-then-delegate style; the actual work (dir +
 # rows, idempotent by skill_id+slug) lives in onboard.onboard_test.
 @app.post("/api/tests")
-def create_test(req: dict, repo: Repository = Depends(get_repo)):
+def create_test(req: dict, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     skill_id = req.get("skill_id")
     slug = (req.get("slug") or "").strip()
     title = (req.get("title") or "").strip()
@@ -95,7 +142,7 @@ def suites(skill: str, repo: Repository = Depends(get_repo)):
 
 
 @app.post("/api/suites")
-def create_suite(req: dict, repo: Repository = Depends(get_repo)):
+def create_suite(req: dict, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     skill_id = req.get("skill_id")
     name = (req.get("name") or "").strip()
     test_ids = req.get("test_ids") or []
@@ -113,7 +160,7 @@ def create_suite(req: dict, repo: Repository = Depends(get_repo)):
 
 
 @app.delete("/api/suites/{suite_id}")
-def delete_suite(suite_id: str, repo: Repository = Depends(get_repo)):
+def delete_suite(suite_id: str, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     if suite_id == "default":
         raise HTTPException(400, "the default suite isn't a stored row — nothing to delete")
     suite = repo.s.get(models.Suite, suite_id)
@@ -161,13 +208,24 @@ def case(case_id: str, repo: Repository = Depends(get_repo)):
     return c
 
 
+@app.get("/api/runs/{run_id}/report")
+def run_report(run_id: str, repo: Repository = Depends(get_repo)):
+    """A5 — the shareable run summary (same renderer the PR comment uses, so dashboard and PR
+    never drift). Returns the structured summary + the rendered markdown comment."""
+    from . import reports
+    run = repo.s.get(models.Run, run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    return {"summary": reports.render_summary(run), "comment_md": reports.render_comment(run)}
+
+
 # ---- upload a skill: a one-off alternative source for a run, alongside the pinned git repo.
 # Content-addressed (sha256 of the zip bytes) so an identical re-upload reuses storage and the
 # id is itself proof of what's inside — same immutability property a git sha gives the pinned path.
 # Validated just enough to fail fast (valid zip, SKILL.md present); whether the skill is actually
 # good is left to the pipeline's existing grade gates, not a second judgment call here.
 @app.post("/api/skills/upload")
-async def upload_skill(file: UploadFile = File(...)):
+async def upload_skill(file: UploadFile = File(...), user: str = Depends(auth.require_user)):
     data = await file.read()
     upload_id = hashlib.sha256(data).hexdigest()[:12]
     dest = executor.UPLOADS / upload_id
@@ -202,7 +260,7 @@ async def upload_skill(file: UploadFile = File(...)):
 
 # ---- start a run: create run + cases from the RunRequest, launch the executor ----
 @app.post("/api/runs")
-async def start_run(req: dict, repo: Repository = Depends(get_repo)):
+async def start_run(req: dict, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     skill_request = req.get("skill") or {}
     skill_name = skill_request.get("name")
     source = skill_request.get("source") or {}
@@ -280,7 +338,7 @@ RETRY_WINDOW_S = 3600   # retry stays available for ~1h after a run finishes, th
 
 
 @app.post("/api/runs/{run_id}/cancel")
-async def cancel_run(run_id: str, repo: Repository = Depends(get_repo)):
+async def cancel_run(run_id: str, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     run = repo.s.get(models.Run, run_id)
     if not run:
         raise HTTPException(404, "run not found")
@@ -289,7 +347,7 @@ async def cancel_run(run_id: str, repo: Repository = Depends(get_repo)):
 
 
 @app.post("/api/runs/{run_id}/retry")
-async def retry_run(run_id: str, repo: Repository = Depends(get_repo)):
+async def retry_run(run_id: str, repo: Repository = Depends(get_repo), user: str = Depends(auth.require_user)):
     old = repo.s.get(models.Run, run_id)
     if not old:
         raise HTTPException(404, "run not found")
