@@ -6,12 +6,15 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from . import config
 
-# Repo-root-relative data dir: evaluation-service/data/eval.db
-DATA_DIR = config.REPO / "data"
-DATA_DIR.mkdir(exist_ok=True)
-DB_PATH = DATA_DIR / "eval.db"
+# DB location is config-driven so a test harness can point at a throwaway DB without touching
+# the live data/eval.db. DATABASE_URL wins; else the repo-root default evaluation-service/data/eval.db.
+_DB_URL = config.get("DATABASE_URL")
+if not _DB_URL:
+    DATA_DIR = config.REPO / "data"
+    DATA_DIR.mkdir(exist_ok=True)
+    _DB_URL = f"sqlite:///{DATA_DIR / 'eval.db'}"
 
-engine = create_engine(f"sqlite:///{DB_PATH}", future=True)
+engine = create_engine(_DB_URL, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 
 
@@ -22,7 +25,8 @@ class Base(DeclarativeBase):
 def init_db() -> None:
     from . import models  # noqa: F401 — register mappers before create_all
     Base.metadata.create_all(engine)   # adds new tables (e.g. suite, suite_test) — never touches existing ones
-    _add_missing_columns("run", {"suite_id": "VARCHAR", "suite_label": "VARCHAR DEFAULT 'Default'"})
+    _add_missing_columns("run", {"suite_id": "VARCHAR", "suite_label": "VARCHAR DEFAULT 'Default'",
+                                 "mock": "VARCHAR"})
 
 
 def _add_missing_columns(table: str, columns: dict[str, str]) -> None:

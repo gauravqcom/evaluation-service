@@ -1,10 +1,14 @@
 """Seed the DB with the real run we already produced, so the UI reads live data.
 
-Idempotent: wipes and recreates. Run: python -m app.seed  (from backend/)
+`python -m app.seed` wipes and recreates (destructive — DESTROYS the live DB). The test
+harness instead calls `seed_if_empty()`, which populates only an empty DB and never drops,
+so it's safe against a throwaway test database.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+
+from sqlalchemy import select
 
 from .db import Base, SessionLocal, engine, init_db
 from . import models
@@ -47,11 +51,8 @@ PROPS = {"Input": "car_static.mp4", "Model": "yolox_quantized.tflite",
          "Labels": "yolov8.json", "Output": "obj_detect_out.mp4"}
 
 
-def seed() -> None:
-    Base.metadata.drop_all(engine)
-    init_db()
-    s = SessionLocal()
-
+def _populate(s) -> None:
+    """Insert the demo data into an open session (caller commits/closes)."""
     skills = [models.Skill(id="py", name="qimsdk-python-app-builder"),
               models.Skill(id="gst", name="qimsdk-gstreamer-app-builder"),
               models.Skill(id="cpp", name="qimsdk-cpp-app-builder")]
@@ -79,9 +80,32 @@ def seed() -> None:
     for i, (name, dur, lines) in enumerate(STEPS):
         s.add(models.Step(case_id=case.id, name=name, ord=i, status="ok",
                           duration_ms=dur, log_json=lines))
+
+
+def seed() -> None:
+    """DESTRUCTIVE: drop every table and recreate from scratch. CLI entry only."""
+    Base.metadata.drop_all(engine)
+    init_db()
+    s = SessionLocal()
+    _populate(s)
     s.commit()
     s.close()
     print("seeded: 3 skills, 1 test, 1 golden, 1 run, 1 case, 4 gates, 7 steps")
+
+
+def seed_if_empty() -> bool:
+    """Non-destructive: populate only if there are no skills yet. Safe for a throwaway test DB.
+    Returns True if it seeded, False if the DB already had data."""
+    init_db()
+    s = SessionLocal()
+    try:
+        if s.scalars(select(models.Skill)).first():
+            return False
+        _populate(s)
+        s.commit()
+        return True
+    finally:
+        s.close()
 
 
 if __name__ == "__main__":

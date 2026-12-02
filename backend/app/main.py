@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import config, executor, models
+from . import config, executor, models, seams
 from .db import SessionLocal, init_db
 from .repository import Repository
 
@@ -204,6 +204,10 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
         raise HTTPException(400, "generation model is required")
     if effort not in {"low", "medium", "high", "xhigh", "max"}:
         raise HTTPException(400, f"unsupported effort: {effort}")
+    # optional per-run mock override (None = real, subject to the global EVAL_MOCK default)
+    mock = gen.get("mock") or req.get("mock")
+    if mock is not None and mock not in seams.OUTCOMES:
+        raise HTTPException(400, f"unsupported mock outcome: {mock} (expected one of {seams.OUTCOMES})")
 
     if kind == "upload":
         upload_id = source.get("upload_id")
@@ -221,7 +225,7 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
     run_id = f"run-{skill.id}-{uuid.uuid4().hex[:6]}"
     run = models.Run(id=run_id, skill_id=skill.id, source_kind=kind, version=version_label,
                      resolved_sha=resolved, model=model, effort=effort, device_required=device_required,
-                     suite_id=suite_id, suite_label=suite_label,
+                     suite_id=suite_id, suite_label=suite_label, mock=mock,
                      status="running", started_at=datetime.utcnow(), device=executor.config.DEVICE_LABEL)
     repo.s.add(run)
     repo.s.add_all(models.Case(id=f"case-{run_id}-{i}", run_id=run_id, test_id=t.id, status="pending")

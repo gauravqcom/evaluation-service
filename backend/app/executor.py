@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .db import SessionLocal
-from . import config, models, skills
+from . import config, models, seams, skills
 
 REPO = config.REPO
 SKILLS_REPO = config.SKILLS_REPO
@@ -44,49 +44,74 @@ def _device_lock(label: str) -> asyncio.Lock:
 
 
 # ---------- small DB helpers (short transactions) ----------
+# Each writer is a self-contained sync function run through one serialized executor so a burst
+# of fast cases can't open many sessions at once or interleave a read-modify-write (_append_step).
+# `_write()` runs them synchronously (safe to call from a worker thread, e.g. a device runner);
+# `_awrite()` offloads to a thread so the async orchestration path never blocks the event loop.
+import threading as _threading
+
+_DB_WRITE_LOCK = _threading.Lock()
+
+
+def _write(fn):
+    """Run a `(session) -> result` writer in one short, serialized transaction. Returns the
+    writer's return value. Serialization keeps concurrent cases from racing on the JSON
+    read-modify-write in _append_step and bounds open sessions to one at a time."""
+    with _DB_WRITE_LOCK:
+        s = SessionLocal()
+        try:
+            r = fn(s)
+            s.commit()
+            return r
+        finally:
+            s.close()
+
+
+async def _awrite(fn):
+    """Async-path wrapper: offload a writer to a thread so the event loop isn't blocked."""
+    return await asyncio.to_thread(_write, fn)
+
+
 def _set_case(case_id, **kw):
-    s = SessionLocal()
-    c = s.get(models.Case, case_id)
-    for k, v in kw.items():
-        setattr(c, k, v)
-    s.commit(); s.close()
+    def w(s):
+        c = s.get(models.Case, case_id)
+        for k, v in kw.items():
+            setattr(c, k, v)
+    _write(w)
 
 
 def _add_step(case_id, name, ordn, status, lines, dur_ms=None):
-    s = SessionLocal()
-    s.add(models.Step(case_id=case_id, name=name, ord=ordn, status=status,
-                       duration_ms=dur_ms, log_json=lines))
-    s.commit(); s.close()
+    _write(lambda s: s.add(models.Step(case_id=case_id, name=name, ord=ordn, status=status,
+                                       duration_ms=dur_ms, log_json=lines)))
 
 
 # --- live-streaming step helpers: create a 'running' step, append lines as they arrive ---
 def _start_step(case_id, name, ordn) -> int:
-    s = SessionLocal()
-    st = models.Step(case_id=case_id, name=name, ord=ordn, status="running", log_json=[])
-    s.add(st); s.commit(); sid = st.id; s.close()
-    return sid
+    def w(s):
+        st = models.Step(case_id=case_id, name=name, ord=ordn, status="running", log_json=[])
+        s.add(st); s.flush()
+        return st.id
+    return _write(w)
 
 
 def _append_step(step_id, newlines) -> None:
     if not newlines:
         return
-    s = SessionLocal()
-    st = s.get(models.Step, step_id)
-    st.log_json = list(st.log_json) + newlines   # reassign so SQLAlchemy sees the change
-    s.commit(); s.close()
+    def w(s):
+        st = s.get(models.Step, step_id)
+        st.log_json = list(st.log_json) + newlines   # reassign so SQLAlchemy sees the change
+    _write(w)
 
 
 def _finish_step(step_id, status) -> None:
-    s = SessionLocal()
-    st = s.get(models.Step, step_id)
-    st.status = status
-    s.commit(); s.close()
+    def w(s):
+        s.get(models.Step, step_id).status = status
+    _write(w)
 
 
 def _add_gate(case_id, gate, status, evidence):
-    s = SessionLocal()
-    s.add(models.GateResult(case_id=case_id, gate=gate, status=status, evidence_json=evidence))
-    s.commit(); s.close()
+    _write(lambda s: s.add(models.GateResult(case_id=case_id, gate=gate, status=status,
+                                             evidence_json=evidence)))
 
 
 def reconcile_interrupted() -> int:
@@ -390,7 +415,8 @@ async def _run_case(case_id: str, run):
         try:
             profile = skills.get(run.skill_id)   # unregistered skill -> clean per-case fail, not a crash
             o = 0
-            plog, skill_dir = await asyncio.to_thread(provision, profile, run.source_kind, run.resolved_sha)
+            plog, skill_dir = await asyncio.to_thread(seams.provision, run, profile,
+                                                      run.source_kind, run.resolved_sha)
             _add_step(case_id, STAGES[0], o, "ok", plog); o += 1
 
             gstep = _start_step(case_id, STAGES[1], o); o += 1
@@ -398,8 +424,10 @@ async def _run_case(case_id: str, run):
             glines, tele = [], {}
             for attempt in (1, 2):
                 try:
-                    glines, tele = await generate(prompt_text, skill_dir, workdir, run.model, run.effort,
-                                                   profile, gstep)
+                    glines, tele = await seams.generate(run, prompt_text=prompt_text, skill_dir=skill_dir,
+                                                        workdir=workdir, model=run.model, effort=run.effort,
+                                                        profile=profile, golden_elems=golden_elems,
+                                                        step_id=gstep)
                     break
                 except Exception as ge:
                     if attempt == 2:
@@ -430,8 +458,8 @@ async def _run_case(case_id: str, run):
                 if lock.locked():
                     _append_step(dstep, [["m", "waiting for the device — another case is using it"]])
                 async with lock:
-                    rstatus, ostatus = await asyncio.to_thread(device_stage, profile, case_id, workdir,
-                                                                output_files, dstep)
+                    rstatus, ostatus = await asyncio.to_thread(seams.device_stage, run, profile, case_id,
+                                                                workdir, output_files, dstep)
                 _finish_step(dstep, {"pass": "ok", "skip": "skip"}.get(rstatus, "fail"))
                 _add_gate(case_id, "runs", rstatus, {})
                 _add_gate(case_id, "output", ostatus, {})
@@ -466,6 +494,12 @@ async def _run_case(case_id: str, run):
         return tele
 
 
+def report(run) -> None:
+    """Real GitHubReporter seam: post the finished run to its PR. No-op stub until A2 wires
+    the GitHub integration (a non-PR / portal run has nothing to report)."""
+    return None
+
+
 async def run_executor(run_id: str):
     s = SessionLocal(); run = s.get(models.Run, run_id); cases = list(run.cases); s.close()
     teles = await asyncio.gather(*[_run_case(c.id, run) for c in cases])
@@ -477,3 +511,9 @@ async def run_executor(run_id: str):
     run.status = "done"; run.finished_at = datetime.utcnow()
     run.cost_usd = cost; run.tokens_in = tin; run.tokens_out = tout; run.tokens_cache = cache
     s.commit(); s.close()
+    # notify the run's trigger (PR comment) if applicable — reloaded fresh for the reporter
+    s = SessionLocal(); run = s.get(models.Run, run_id); s.close()
+    try:
+        seams.report(run)
+    except Exception:
+        pass   # reporting must never fail a completed run

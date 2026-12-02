@@ -75,6 +75,7 @@ class Run(Base):
     model: Mapped[str] = mapped_column(String)
     effort: Mapped[str] = mapped_column(String)
     device_required: Mapped[bool] = mapped_column(default=True)
+    mock: Mapped[Optional[str]] = mapped_column(String, nullable=True)   # None=real; else a seams.OUTCOMES selector
     status: Mapped[str] = mapped_column(String, default="running")      # running|done|error
     started_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
