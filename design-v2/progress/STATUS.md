@@ -18,15 +18,28 @@ batches:
 - **Batch 2** — A3 cancel(queued)/retry(1h window); A4 GitHub-OAuth auth (reads open, writes gated,
   loopback/service-token exemption); A5 shared run-report renderer + `/api/runs/{id}/report`; the
   dashboard UI for all of A3/A4/A5 (cancel/retry/summary/auth-bar/animated states); B2 extractor
-  functions + cpp/gst-launch/gst-c profiles; B2/B3 15 onboarded tests (goldens harvested from
-  reference artifacts, all non-empty) + comprehensive suites.
+  functions + cpp/gst-launch/gst-c profiles (this part is solid and unaffected below). B2/B3 also
+  onboarded 15 cpp/gst-launch/gst-c tests by harvesting goldens from same-topic reference
+  artifacts — **this data is now known-provisional, see the correction below.**
 - **Batch 3** — C1 device runners for all four modes (P/A/C/D), shared `_grade_result`, build-phase
   + `build_passed` gate for C/D, `python`→`python3`.
 - **Batch 4 (C2)** — verified *ready*: real-mode seam wiring confirmed, Claude SDK importable, live
   uvicorn server drives a full mock run + report end-to-end over HTTP. Real Claude/device runs
   themselves happen on the box (no device attached here).
 
-**Remaining: C3 deploy only** — the hard-gated last task, runbook in [`../DEPLOY.md`](../DEPLOY.md).
+## Correction (2026-12-02): the 15 onboarded test goldens are provisional, not real
+
+Owner review found the B1 harvesting approach (match a prompt to a same-topic reference file,
+extract its elements as the golden) was never actually verifying the reference file implements
+that exact prompt — and separately, several onboarded prompts render to a display (no file
+output), so there's nothing repeatable to grade. **The 15 cpp/gst-launch/gst-c tests are a
+placeholder data set only** — enough for the pipeline wiring to execute against, not a trustworthy
+evaluation. `py-01` remains the one real, human-verified golden (generated → run on device →
+verified → frozen — the correct process). Full corrected process is in
+[`PLAN.md` Part B](PLAN.md). **Redoing these 15 is the next real work item, not yet started.**
+
+**Remaining: redo B2 onboarding properly, then C3 deploy** (the hard-gated last task, runbook in
+[`../DEPLOY.md`](../DEPLOY.md)).
 
 Known caveats carried forward: stale `gst` skill row in the dev `data/eval.db` (fresh-seed on
 deploy); `gst-c-07` golden is noisier than the rest; `datetime.utcnow()` deprecation warnings

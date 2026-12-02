@@ -1,9 +1,12 @@
 # MICROPLAN — executable task breakdown
 
 > **EXECUTED on branch `build/evaluator-full` (2026-11-30).** Batches 0–3 complete and committed;
-> Batch 4 (C2) verified ready under mock + live HTTP; **Batch 5 (C3 deploy) is the only remaining
-> task** — see [`../DEPLOY.md`](../DEPLOY.md). 81 tests pass, mock-by-default. Task statuses noted
-> inline below.
+> Batch 4 (C2) verified ready under mock + live HTTP. **CORRECTION (2026-12-02): the B2 task below
+> describes the harvesting approach actually used — it is now known-wrong (see `PLAN.md` Part B
+> and `STATUS.md`). The 15 tests it produced are provisional placeholders, not real goldens. Do
+> NOT reuse B2's harvesting approach for the redo — follow `PLAN.md`'s B1-corrected process
+> (generate → real device run → human-verify → freeze) instead.** Remaining real work: redo B2
+> onboarding correctly, then Batch 5 (C3 deploy) — see [`../DEPLOY.md`](../DEPLOY.md).
 
 The ordered, file-level task list the autonomous fan-out runs from. Every task names the exact
 files to touch, the concrete steps, and the acceptance test that proves it. Grounded in the real

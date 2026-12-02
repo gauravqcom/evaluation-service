@@ -136,20 +136,47 @@ reports, and UI state machine all run on mock output — we test the pipeline, n
   built early so A2 isn't blocked), plus a documented, consistent naming scheme across
   runs/cases/suites/artifacts. (No standalone HTML export — R4.)
 
-## Part B — Onboarding (real content, static-grade-only, still mock-tested)
+## Part B — Onboarding (real content)
 
-- **B1 — Test-onboarding tooling.** A non-destructive "add one test + golden" path (today only
-  Suites can be created via API; tests/goldens are seed-only). Goldens are **harvested
-  deterministically** from each skill's `references/pipeline-cache/` reference artifacts using that
-  profile's extractor — no device, no Claude — then human-confirmed. Built before B2 so B2 uses it.
-- **B2 — Onboard cpp + gstreamer (static-only).** New `SkillProfile`s with **extractor functions**
-  (R3): cpp (Mode D), plus gst-launch (Mode A) and gst-native-c (Mode C) as two profiles (R6).
-  **5 clean prompts each** (excluding camera/RTSP/YAML/placeholder). Device gates `skip`;
-  the static result/report shape is **identical** to a device-backed run (D-13) so nothing
-  downstream can tell them apart.
-- **B3 — Comprehensive suites + demo suite.** All clean prompts per skill as a comprehensive suite;
-  a **1-test demo suite** (`py-01`, the only case with a hand-verified golden and a working runner)
-  for the first real run in Part C.
+> **CORRECTED 2026-12-02 — supersedes the original B1/B2/B3 approach below.** The first pass
+> (B1 "harvest from `references/pipeline-cache/`") onboarded 15 cpp/gstreamer tests by matching
+> each prompt to a same-topic reference file and extracting its elements as the golden — **without
+> verifying the reference file is actually a faithful implementation of that exact prompt.** Owner
+> review caught two compounding problems: (1) the prompt↔reference match was never confirmed
+> correct — it's a plausibility match, not a verified one; (2) several onboarded prompts render to
+> a **display** (Wayland), not a file, so there is no capturable, repeatable output artifact, and
+> at least one onboarded test's `meta.json` carries an empty `output_files` for exactly that
+> reason. **The 15 existing cpp/gst-launch/gst-c tests are PROVISIONAL and must not be trusted as
+> real goldens — they are a placeholder data set, kept only so the pipeline wiring has something
+> to execute against, until each is redone per B1-corrected below.**
+>
+> The one trustworthy golden in the system remains `py-01`, because it alone was built the right
+> way: generated for its exact prompt, run on the real device, human-verified, then frozen.
+
+- **B1-corrected — Real golden-authoring process (the only process used from here on):**
+  1. **Confirm the prompt is file-source → file-sink.** Input already must be a file (no
+     camera/RTSP — already enforced). Output must also be a file: a prompt whose only output is
+     a display render (Wayland/HDMI) is not usable as-is — either find/write a file-sink variant
+     of that same concept for the skill, or exclude it. No test gets onboarded with an empty or
+     display-only output.
+  2. **Generate for real** — run the actual skill against that exact prompt (real Claude
+     generation, not a stand-in), producing real code.
+  3. **Run on the real device** — deploy and execute that exact generated artifact, capture the
+     real output file.
+  4. **Human-verify** the output is actually correct for the prompt.
+  5. **Only then freeze** the generated code's extracted elements as the golden. The golden is
+     evidence from a verified run of *that* prompt — never borrowed from a same-topic reference
+     file.
+  - This is slower and costs real generation + device time per test (the thing mock mode was
+    built to avoid spending casually) — intentional; a golden is the one thing in this system that
+    must not be approximated.
+- **B2 — Redo cpp + gstreamer onboarding using B1-corrected.** Same 4 `SkillProfile`s / extractor
+  functions (R3, already built and unaffected by this correction) — only the *data* (the 15 test
+  cases + their goldens) gets rebuilt. Expect the clean-prompt count to drop further once
+  display-only prompts are also excluded; report any skill that can't reach 5 file-sink prompts
+  rather than padding with a display-based one.
+- **B3 — Comprehensive suites + demo suite.** Unaffected by the correction: comprehensive suites
+  are just "every properly-onboarded test for a skill," and the demo suite is still `py-01`.
 
 ## Part C — Real execution + device runners + deployment
 
