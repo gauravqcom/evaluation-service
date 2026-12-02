@@ -275,6 +275,45 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
     return {"run_id": run_id}
 
 
+# ---- run control: cancel queued cases, or retry a finished run as a fresh run ----
+RETRY_WINDOW_S = 3600   # retry stays available for ~1h after a run finishes, then the UI greys it out
+
+
+@app.post("/api/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, repo: Repository = Depends(get_repo)):
+    run = repo.s.get(models.Run, run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    n = executor.cancel_run(run_id)
+    return {"ok": True, "cancelled_cases": n}
+
+
+@app.post("/api/runs/{run_id}/retry")
+async def retry_run(run_id: str, repo: Repository = Depends(get_repo)):
+    old = repo.s.get(models.Run, run_id)
+    if not old:
+        raise HTTPException(404, "run not found")
+    if old.status == "running":
+        raise HTTPException(409, "run is still in progress")
+    if old.finished_at and (datetime.utcnow() - old.finished_at).total_seconds() > RETRY_WINDOW_S:
+        raise HTTPException(409, "retry window has expired (runs are retryable for ~1 hour)")
+    # a retry is a NEW run with the same resolved request — same skill/commit/suite/model/mock.
+    old_cases = list(old.cases)
+    new_id = f"run-{old.skill_id}-{uuid.uuid4().hex[:6]}"
+    repo.s.add(models.Run(id=new_id, skill_id=old.skill_id, source_kind=old.source_kind,
+                          version=old.version, resolved_sha=old.resolved_sha, model=old.model,
+                          effort=old.effort, device_required=old.device_required,
+                          suite_id=old.suite_id, suite_label=old.suite_label, mock=old.mock,
+                          origin=old.origin, pr_repo=old.pr_repo, pr_number=old.pr_number,
+                          status="running", started_at=datetime.utcnow(), device=old.device))
+    repo.s.add_all(models.Case(id=f"case-{new_id}-{i}", run_id=new_id, test_id=c.test_id,
+                               status="pending")
+                   for i, c in enumerate(old_cases))
+    repo.s.commit()
+    asyncio.create_task(executor.run_executor(new_id))
+    return {"run_id": new_id}
+
+
 # ---- serve stored artifacts (code, video, logs) by repo-relative path ----
 @app.get("/artifacts/{path:path}")
 def artifact(path: str):

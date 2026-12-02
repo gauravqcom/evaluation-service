@@ -43,6 +43,17 @@ def _device_lock(label: str) -> asyncio.Lock:
     return _DEVICE_LOCKS.setdefault(label, asyncio.Lock())
 
 
+# Run ids the user has asked to cancel. A case checks this before it starts real work (while still
+# queued behind the concurrency gate) and bails as 'cancelled' rather than generating. We cancel
+# only not-yet-started cases — a case already generating/on-device finishes on its own (simple +
+# sufficient: the ask was "cancel the ones in the queue").
+_CANCELLED: set[str] = set()
+
+
+def request_cancel(run_id: str) -> None:
+    _CANCELLED.add(run_id)
+
+
 # ---------- small DB helpers (short transactions) ----------
 # Each writer is a self-contained sync function run through one serialized executor so a burst
 # of fast cases can't open many sessions at once or interleave a read-modify-write (_append_step).
@@ -419,6 +430,11 @@ DEVICE_RUNNERS["P"] = _device_stage_mode_p
 # ---------- orchestration ----------
 async def _run_case(case_id: str, run):
     async with SEM:
+        # cancelled while queued behind the gate → don't start; mark cancelled and bail
+        if run.id in _CANCELLED:
+            _set_case(case_id, status="cancelled", verdict="cancelled")
+            _add_step(case_id, "Cancelled", 0, "cancelled", [["m", "run cancelled before this case started"]])
+            return {}
         t0 = datetime.utcnow()
         workdir = RUNS / run.id / "cases" / case_id
         workdir.mkdir(parents=True, exist_ok=True)
@@ -519,6 +535,24 @@ def report(run) -> None:
     report. Delegates to github.post_run_comment; the caller already swallows exceptions."""
     from . import github
     github.post_run_comment(run.id)
+
+
+def cancel_run(run_id: str) -> int:
+    """Cancel a run: flag it so queued cases bail, and immediately mark any still-pending case
+    'cancelled'. Cases already running finish on their own. Returns # of cases cancelled now."""
+    request_cancel(run_id)
+    def w(s):
+        n = 0
+        for c in s.query(models.Case).filter(models.Case.run_id == run_id,
+                                              models.Case.status == "pending").all():
+            c.status = "cancelled"; c.verdict = "cancelled"; n += 1
+        s.flush()   # make the status changes visible to the leftover-check query below
+        run = s.get(models.Run, run_id)
+        if run and run.status == "running" and not s.query(models.Case).filter(
+                models.Case.run_id == run_id, models.Case.status.in_(["pending", "running"])).first():
+            run.status = "done"; run.finished_at = run.finished_at or datetime.utcnow()
+        return n
+    return _write(w)
 
 
 async def run_executor(run_id: str):

@@ -24,6 +24,8 @@ def _run_status(case_list: list[models.Case]) -> str:
         return "incomplete"
     if any(c.status in ("pending", "running") for c in case_list):
         return "running"
+    if all(c.status == "cancelled" for c in case_list):
+        return "cancelled"
     return "ok" if all(c.status == "ok" for c in case_list) else "fail"
 
 

@@ -124,6 +124,5 @@ class Step(Base):
     ord: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String, default="ok")
     duration_ms: Mapped[Optional[int]] = mapped_column(nullable=True)
-    log_ref: Mapped[Optional[str]] = mapped_column(String, nullable=True)   # streamed log file
-    log_json: Mapped[list] = mapped_column(JSON, default=list)              # inline lines for now
+    log_json: Mapped[list] = mapped_column(JSON, default=list)              # inline streamed lines
     case: Mapped[Case] = relationship(back_populates="steps")
