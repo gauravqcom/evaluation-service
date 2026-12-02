@@ -52,3 +52,27 @@ def test_require_user_enforced_when_enabled(monkeypatch):
     class LoopReq(FakeReq):
         client = type("C", (), {"host": "127.0.0.1"})()
     assert auth.require_user(LoopReq()) == "loopback"
+
+
+def test_testclient_host_not_loopback_in_prod(monkeypatch):
+    """Starlette's TestClient reports host 'testclient'. That must NOT count as loopback unless the
+    test harness explicitly opts in (AUTH_TEST_LOOPBACK) — otherwise a prod client literally named
+    'testclient' could bypass auth."""
+    from fastapi import HTTPException
+    monkeypatch.setenv("AUTH_ENABLED", "1")
+    monkeypatch.delenv("AUTH_TEST_LOOPBACK", raising=False)
+
+    class TCReq:
+        cookies = {}
+        headers = {}
+        client = type("C", (), {"host": "testclient"})()
+
+    try:
+        auth.require_user(TCReq())
+        assert False, "testclient host must be rejected when AUTH_TEST_LOOPBACK is unset"
+    except HTTPException as e:
+        assert e.status_code == 401
+
+    # with the explicit test opt-in, it is treated as loopback
+    monkeypatch.setenv("AUTH_TEST_LOOPBACK", "1")
+    assert auth.require_user(TCReq()) == "loopback"

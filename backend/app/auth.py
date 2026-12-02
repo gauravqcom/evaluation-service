@@ -17,7 +17,10 @@ from fastapi import HTTPException, Request
 from . import config
 
 COOKIE = "eval_session"
-_LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+# Real loopback hosts the co-located runner uses. Starlette's TestClient reports host "testclient";
+# we only treat that as loopback when AUTH_TEST_LOOPBACK is set (the test harness), never in prod —
+# so a production deployment can't be fooled by a client literally named "testclient".
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
 def _secret() -> str:
@@ -57,7 +60,10 @@ def require_user(request: Request) -> str:
     if user:
         return user
     client_host = request.client.host if request.client else None
-    if client_host in _LOOPBACK:
+    loopback = set(_LOOPBACK)
+    if config.get("AUTH_TEST_LOOPBACK"):
+        loopback.add("testclient")   # test harness only; never set in production
+    if client_host in loopback:
         return "loopback"
     token = request.headers.get("X-Service-Token")
     if token and config.get("SERVICE_TOKEN") and hmac.compare_digest(token, config.get("SERVICE_TOKEN")):
