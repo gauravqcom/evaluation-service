@@ -318,6 +318,26 @@ DEVICE_TIMEOUT_S = config.DEVICE_TIMEOUT_S   # hard cap so a hung deploy fails l
 DEVICE_RUNNERS: dict[str, "callable"] = {}
 
 
+def device_health() -> tuple[bool, str]:
+    """Is the target device reachable and ready? One quick SSH probe (`true`). Returns
+    (healthy, detail). Used to refuse a device-required run before it starts, rather than
+    letting every case fail slowly against a dead device."""
+    try:
+        import paramiko
+        e = _device_env()
+        c = paramiko.SSHClient()
+        c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        c.connect(e["DEVICE_IP"], username=e["DEVICE_USER"], password=e["DEVICE_PASSWORD"], timeout=10)
+        try:
+            _, out, _ = c.exec_command("true")
+            ok = out.channel.recv_exit_status() == 0
+        finally:
+            c.close()
+        return (ok, f"device {e.get('DEVICE_IP')} reachable" if ok else "device probe returned non-zero")
+    except Exception as ex:
+        return False, f"device unreachable: {type(ex).__name__}: {str(ex)[:120]}"
+
+
 def device_stage(profile: skills.SkillProfile, case_id: str, workdir: Path,
                   output_files: list[str], step_id) -> tuple[str, str]:
     """Dispatch to the runner for this skill's deploy mode. Returns (runs_status, output_status).
@@ -495,9 +515,10 @@ async def _run_case(case_id: str, run):
 
 
 def report(run) -> None:
-    """Real GitHubReporter seam: post the finished run to its PR. No-op stub until A2 wires
-    the GitHub integration (a non-PR / portal run has nothing to report)."""
-    return None
+    """Real GitHubReporter seam: post the finished run to its PR. A portal run has nothing to
+    report. Delegates to github.post_run_comment; the caller already swallows exceptions."""
+    from . import github
+    github.post_run_comment(run.id)
 
 
 async def run_executor(run_id: str):

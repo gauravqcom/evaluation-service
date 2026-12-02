@@ -119,3 +119,11 @@ def report(run) -> None:
     """Record what comment would be posted, so A2's GitHub flow is assertable under mock."""
     POSTED_REPORTS.append({"run_id": run.id, "status": getattr(run, "status", None),
                            "origin": getattr(run, "origin", None)})
+
+
+def device_health(selector: str) -> tuple[bool, str]:
+    """Canned device health. The special selector 'device-unhealthy' reports unreachable so the
+    pre-run health gate is testable; any other selector reports healthy."""
+    if selector == "device-unhealthy":
+        return False, "[mock] device unreachable"
+    return True, "[mock] device healthy"

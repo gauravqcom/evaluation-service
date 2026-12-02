@@ -26,7 +26,8 @@ def init_db() -> None:
     from . import models  # noqa: F401 — register mappers before create_all
     Base.metadata.create_all(engine)   # adds new tables (e.g. suite, suite_test) — never touches existing ones
     _add_missing_columns("run", {"suite_id": "VARCHAR", "suite_label": "VARCHAR DEFAULT 'Default'",
-                                 "mock": "VARCHAR"})
+                                 "mock": "VARCHAR", "origin": "VARCHAR DEFAULT 'portal'",
+                                 "pr_repo": "VARCHAR", "pr_number": "INTEGER"})
 
 
 def _add_missing_columns(table: str, columns: dict[str, str]) -> None:

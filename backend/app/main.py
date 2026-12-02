@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import config, executor, models, seams
+from . import config, executor, models, onboard, seams
 from .db import SessionLocal, init_db
 from .repository import Repository
 
@@ -64,6 +64,29 @@ def skills(repo: Repository = Depends(get_repo)):
 @app.get("/api/tests")
 def tests(skill: str, repo: Repository = Depends(get_repo)):
     return repo.tests(skill)
+
+
+# ---- onboard one test + golden (B1 — today only Suites had a write API; tests/goldens were
+# seed-only). Mirrors create_suite's thin validate-then-delegate style; the actual work (dir +
+# rows, idempotent by skill_id+slug) lives in onboard.onboard_test.
+@app.post("/api/tests")
+def create_test(req: dict, repo: Repository = Depends(get_repo)):
+    skill_id = req.get("skill_id")
+    slug = (req.get("slug") or "").strip()
+    title = (req.get("title") or "").strip()
+    prompt = req.get("prompt") or ""
+    meta = req.get("meta") or {}
+    golden_elements = req.get("golden_elements")
+    if not skill_id or not repo.s.get(models.Skill, skill_id):
+        raise HTTPException(400, f"unknown skill_id: {skill_id}")
+    if not slug:
+        raise HTTPException(400, "slug is required")
+    if not title:
+        raise HTTPException(400, "title is required")
+    if not prompt.strip():
+        raise HTTPException(400, "prompt is required")
+    info = onboard.onboard_test(skill_id, slug, title, prompt, meta, golden_elements=golden_elements)
+    return {"test_id": info["test_id"]}
 
 
 @app.get("/api/suites")
@@ -188,6 +211,11 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
     device_required = bool((req.get("device") or {}).get("required", True))
     suite_id = (req.get("suite") or {}).get("id")
     suite_id = None if suite_id in (None, "default") else suite_id
+    # trigger origin: a PR-triggered run carries the coordinates the backend comments back on.
+    src = req.get("source") or {}
+    origin = "pr" if src.get("kind") == "pr" else "portal"
+    pr_repo = src.get("pr_repo") or src.get("repo")
+    pr_number = src.get("pr_number") or src.get("pr")
 
     skill = repo.s.scalars(select(models.Skill).where(models.Skill.name == skill_name)).first()
     if not skill:
@@ -204,10 +232,19 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
         raise HTTPException(400, "generation model is required")
     if effort not in {"low", "medium", "high", "xhigh", "max"}:
         raise HTTPException(400, f"unsupported effort: {effort}")
-    # optional per-run mock override (None = real, subject to the global EVAL_MOCK default)
+    # optional per-run mock override (None = real, subject to the global EVAL_MOCK default).
+    # 'device-unhealthy' is a health-gate-only selector (not a run outcome) — allowed here so a
+    # caller can exercise the pre-run health refusal under mock.
     mock = gen.get("mock") or req.get("mock")
-    if mock is not None and mock not in seams.OUTCOMES:
+    if mock is not None and mock not in seams.OUTCOMES and mock != "device-unhealthy":
         raise HTTPException(400, f"unsupported mock outcome: {mock} (expected one of {seams.OUTCOMES})")
+
+    # pre-run device health gate: refuse a device-required run against a bad/unreachable device
+    # up front, rather than letting every case fail slowly. Mock-aware via the per-run selector.
+    if device_required:
+        healthy, detail = seams.device_health(mock)
+        if not healthy:
+            raise HTTPException(503, f"device not ready: {detail}")
 
     if kind == "upload":
         upload_id = source.get("upload_id")
@@ -226,6 +263,8 @@ async def start_run(req: dict, repo: Repository = Depends(get_repo)):
     run = models.Run(id=run_id, skill_id=skill.id, source_kind=kind, version=version_label,
                      resolved_sha=resolved, model=model, effort=effort, device_required=device_required,
                      suite_id=suite_id, suite_label=suite_label, mock=mock,
+                     origin=origin, pr_repo=pr_repo,
+                     pr_number=int(pr_number) if pr_number else None,
                      status="running", started_at=datetime.utcnow(), device=executor.config.DEVICE_LABEL)
     repo.s.add(run)
     repo.s.add_all(models.Case(id=f"case-{run_id}-{i}", run_id=run_id, test_id=t.id, status="pending")

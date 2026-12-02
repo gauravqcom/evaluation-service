@@ -1,0 +1,41 @@
+# Type 2 — comprehensive/release eval. Manually triggered (never on a routine push), this runs the
+# full comprehensive suite for a chosen skill at a chosen ref. This is the expensive lever, kept
+# explicit so day-to-day PRs stay cheap. Same backend-owned reporting as eval-pr.
+name: eval-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: "Skill name"
+        required: true
+        default: "qimsdk-python-app-builder"
+      ref:
+        description: "git ref (sha/branch/tag) to evaluate"
+        required: true
+        default: "HEAD"
+      suite:
+        description: "suite id (default = all onboarded tests for the skill)"
+        required: false
+        default: "default"
+
+jobs:
+  eval:
+    runs-on: [self-hosted, qim-device]
+    steps:
+      - name: Trigger comprehensive eval on the local backend
+        shell: bash
+        env:
+          BACKEND: http://127.0.0.1:8000
+          SKILL: ${{ github.event.inputs.skill }}
+          REF: ${{ github.event.inputs.ref }}
+          SUITE: ${{ github.event.inputs.suite }}
+        run: |
+          curl -fsS -X POST "$BACKEND/api/runs" \
+            -H 'Content-Type: application/json' \
+            -d "{\"source\":{\"kind\":\"portal\"},
+                 \"skill\":{\"name\":\"$SKILL\",\"source\":{\"kind\":\"git\",\"ref\":\"$REF\"}},
+                 \"suite\":{\"id\":\"$SUITE\"},
+                 \"generation\":{\"model\":\"claude-sonnet-5\",\"effort\":\"low\"},
+                 \"device\":{\"required\":true}}"
+          echo "Release eval triggered for $SKILL @ $REF (suite: $SUITE)."

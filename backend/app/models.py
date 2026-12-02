@@ -76,6 +76,9 @@ class Run(Base):
     effort: Mapped[str] = mapped_column(String)
     device_required: Mapped[bool] = mapped_column(default=True)
     mock: Mapped[Optional[str]] = mapped_column(String, nullable=True)   # None=real; else a seams.OUTCOMES selector
+    origin: Mapped[str] = mapped_column(String, default="portal")        # portal | pr (trigger origin)
+    pr_repo: Mapped[Optional[str]] = mapped_column(String, nullable=True)   # "owner/repo" for a PR-triggered run
+    pr_number: Mapped[Optional[int]] = mapped_column(nullable=True)          # PR number to comment on
     status: Mapped[str] = mapped_column(String, default="running")      # running|done|error
     started_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)

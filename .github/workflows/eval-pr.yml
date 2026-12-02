@@ -1,0 +1,44 @@
+# Type 1 — per-PR skill eval. Fires when a PR is marked ready for review, and re-runs on new
+# pushes, but NOT on every push while the author is still addressing comments: a debounce skips a
+# run if a recent one already covers the current head. The self-hosted runner (runs-on: qim-device)
+# only triggers the eval; the BACKEND renders and posts the PR comment when the run finishes (R7).
+name: eval-pr
+
+on:
+  pull_request:
+    types: [ready_for_review, synchronize, reopened]
+    paths:
+      - "skills/prod/**"
+
+# one in-flight run per PR; a newer push cancels the older queued trigger (debounce)
+concurrency:
+  group: eval-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    # skip drafts entirely
+    if: github.event.pull_request.draft == false
+    runs-on: [self-hosted, qim-device]
+    steps:
+      - name: Trigger eval on the local backend
+        shell: bash
+        env:
+          BACKEND: http://127.0.0.1:8000
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # debounce: if a run for this exact sha already exists, don't launch another
+          if curl -fsS "$BACKEND/api/runs?skill=py" | grep -q "\"commit\": \"${SHA:0:7}\""; then
+            echo "A run already exists for $SHA — skipping (debounce)."
+            exit 0
+          fi
+          curl -fsS -X POST "$BACKEND/api/runs" \
+            -H 'Content-Type: application/json' \
+            -d "{\"source\":{\"kind\":\"pr\",\"pr_repo\":\"$REPO\",\"pr_number\":$PR},
+                 \"skill\":{\"name\":\"qimsdk-python-app-builder\",\"source\":{\"kind\":\"git\",\"ref\":\"$SHA\"}},
+                 \"suite\":{\"id\":\"default\"},
+                 \"generation\":{\"model\":\"claude-sonnet-5\",\"effort\":\"low\"},
+                 \"device\":{\"required\":true}}"
+          echo "Eval triggered. The backend will comment on PR #$PR when it finishes."

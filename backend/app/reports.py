@@ -1,0 +1,63 @@
+"""One renderer for a run's result, used by both the GitHub PR comment (A2) and the dashboard
+summary (A5) so they never drift (M4). Pure functions over a loaded Run — no I/O, no secrets.
+
+Kept deliberately small: a run rolls up to pass/fail/running with a per-case line. The dashboard
+already shows full detail; this is the shareable summary, not a third data model.
+"""
+from __future__ import annotations
+
+from . import models
+
+
+def run_rollup(run: models.Run) -> dict:
+    """Aggregate a run's cases into counts + an overall verdict. Pure; no DB access beyond the
+    already-loaded relationships."""
+    cases = list(run.cases)
+    total = len(cases)
+    passed = sum(1 for c in cases if c.status == "ok")
+    failed = sum(1 for c in cases if c.status == "fail")
+    pending = sum(1 for c in cases if c.status in ("pending", "running"))
+    if pending:
+        overall = "running"
+    elif total == 0:
+        overall = "incomplete"
+    elif failed == 0:
+        overall = "pass"
+    else:
+        overall = "fail"
+    return {"total": total, "passed": passed, "failed": failed, "pending": pending,
+            "overall": overall}
+
+
+_EMOJI = {"pass": "✅", "fail": "❌", "running": "⏳", "incomplete": "⚪",
+          "ok": "✅", "skip": "⚪"}
+
+
+def render_comment(run: models.Run) -> str:
+    """Markdown PR comment for a finished run. Consistent, scannable, no fluff."""
+    r = run_rollup(run)
+    head = (f"{_EMOJI.get(r['overall'], '')} **Skill eval {r['overall'].upper()}** — "
+            f"`{run.skill_id}` @ `{(run.resolved_sha or '')[:10]}` · suite: {run.suite_label}")
+    summary = f"{r['passed']}/{r['total']} cases passed"
+    if r["failed"]:
+        summary += f", {r['failed']} failed"
+    lines = [head, "", summary, "", "| Case | Result |", "|---|---|"]
+    for c in run.cases:
+        label = c.test.title if c.test else c.id
+        lines.append(f"| {label} | {_EMOJI.get(c.status, '')} {c.status} |")
+    model = f"{run.model} (effort={run.effort})"
+    lines += ["", f"<sub>model: {model} · run `{run.id}`</sub>"]
+    return "\n".join(lines)
+
+
+def render_summary(run: models.Run) -> dict:
+    """Structured summary for the dashboard (A5 renders this to HTML/UI). Same source of truth
+    as the PR comment."""
+    r = run_rollup(run)
+    return {
+        "run_id": run.id, "skill": run.skill_id, "commit": (run.resolved_sha or "")[:10],
+        "suite": run.suite_label, "model": run.model, "effort": run.effort,
+        "overall": r["overall"], "passed": r["passed"], "failed": r["failed"], "total": r["total"],
+        "cases": [{"test": (c.test.title if c.test else c.id), "status": c.status,
+                   "verdict": c.verdict} for c in run.cases],
+    }

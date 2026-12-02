@@ -75,3 +75,15 @@ def report(run) -> None:
         return mocks.report(run)
     from . import executor
     return executor.report(run)
+
+
+def device_health(mock=None) -> tuple[bool, str]:
+    """(healthy, detail) for the target device. Real path pings it over SSH; mock returns a
+    canned result. `mock` is an outcome selector string (truthy → mock) or None → real.
+    A run is refused before it starts if device_required and this says unhealthy."""
+    g = (mock or (config.get("EVAL_MOCK") or "")).strip().lower()
+    if g and g not in ("0", "false", "no", "off"):
+        from . import mocks
+        return mocks.device_health(g)
+    from . import executor
+    return executor.device_health()
