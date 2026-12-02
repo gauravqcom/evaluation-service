@@ -23,8 +23,20 @@ COOKIE = "eval_session"
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
+_DEFAULT_SECRET = "dev-insecure-secret"
+
+
 def _secret() -> str:
-    return config.get("SESSION_SECRET") or "dev-insecure-secret"
+    return config.get("SESSION_SECRET") or _DEFAULT_SECRET
+
+
+def check_config() -> None:
+    """Called at startup. Refuse to run with auth enabled but the signing secret still the public
+    default — otherwise anyone could forge a session cookie for any username. Fail fast and loud."""
+    if auth_enabled() and _secret() == _DEFAULT_SECRET:
+        raise RuntimeError(
+            "AUTH_ENABLED is set but SESSION_SECRET is unset (using the public default). "
+            "Set a strong SESSION_SECRET before enabling auth — refusing to start.")
 
 
 def sign(username: str) -> str:

@@ -30,9 +30,13 @@ def post_run_comment(run_id: str) -> bool:
     if not token:
         return False
     env = {"GH_TOKEN": token}
+    # hard timeout: a hung `gh` (GitHub stall, rate-limit, or an interactive auth prompt) must not
+    # hang the caller. The caller runs this off the event loop (asyncio.to_thread) and swallows
+    # errors, so a timeout here fails the comment, never the run or the backend.
     subprocess.run(
         ["gh", "pr", "comment", str(run.pr_number), "--repo", run.pr_repo, "--body", body],
         check=True, capture_output=True, text=True, env={**_base_env(), **env},
+        timeout=30,
     )
     return True
 

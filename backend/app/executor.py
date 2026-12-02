@@ -105,13 +105,18 @@ def _start_step(case_id, name, ordn) -> int:
     return _write(w)
 
 
+def _append_step_in(s, step_id, newlines) -> None:
+    """The append body, operating on an already-open session (so _write/_awrite own the session)."""
+    if not newlines:
+        return
+    st = s.get(models.Step, step_id)
+    st.log_json = list(st.log_json) + newlines   # reassign so SQLAlchemy sees the change
+
+
 def _append_step(step_id, newlines) -> None:
     if not newlines:
         return
-    def w(s):
-        st = s.get(models.Step, step_id)
-        st.log_json = list(st.log_json) + newlines   # reassign so SQLAlchemy sees the change
-    _write(w)
+    _write(lambda s: _append_step_in(s, step_id, newlines))
 
 
 def _finish_step(step_id, status) -> None:
@@ -234,20 +239,20 @@ async def generate(prompt_text: str, skill_dir: Path, workdir: Path, model: str,
                               max_turns=config.GEN_MAX_TURNS, max_budget_usd=config.GEN_MAX_BUDGET_USD,
                               env=config.model_env())   # explicit qgenie auth; no ambient settings
     lines, tele = [], {}
-    def emit(line):           # append to the live step as the agent works
+    async def emit(line):     # append to the live step as the agent works (off the event loop)
         lines.append(line)
         if step_id is not None:
-            _append_step(step_id, [line])
+            await _awrite(lambda s: _append_step_in(s, step_id, [line]))
     with (workdir / "trajectory.ndjson").open("w", encoding="utf-8") as traj:
         async for m in query(prompt=full, options=opts):
             t = type(m).__name__
             if t == "AssistantMessage":
                 for b in m.content:
                     if hasattr(b, "text") and b.text.strip():
-                        emit(["", b.text.strip()[:160]])
+                        await emit(["", b.text.strip()[:160]])
                         traj.write(json.dumps({"type": "assistant", "text": b.text}, default=str) + "\n")
                     elif type(b).__name__ == "ToolUseBlock":
-                        emit(["m", f"· {b.name} {json.dumps(b.input)[:80]}"])
+                        await emit(["m", f"· {b.name} {json.dumps(b.input)[:80]}"])
                         traj.write(json.dumps({"type": "tool_use", "name": b.name, "input": b.input}, default=str) + "\n")
             elif t == "UserMessage":
                 traj.write(json.dumps({"type": "tool_result", "content": str(getattr(m, "content", ""))[:4000]}, default=str) + "\n")
@@ -268,8 +273,8 @@ async def generate(prompt_text: str, skill_dir: Path, workdir: Path, model: str,
                         "session": getattr(m, "session_id", None), "stop": stop,
                         "tin": tin, "tout": tout, "cache": cache, "failed": failed}
                 state = "failed" if failed else "done"
-                emit(["r" if failed else "g", f"{state}: {tele['turns']} turns, ${cost:.3f} "
-                                               f"({tin + cache} in / {tout} out tokens; {stop})"])
+                await emit(["r" if failed else "g", f"{state}: {tele['turns']} turns, ${cost:.3f} "
+                                                     f"({tin + cache} in / {tout} out tokens; {stop})"])
                 if failed:
                     raise RuntimeError(f"Agent SDK ended with {stop}: {getattr(m, 'errors', None) or 'no detail'}")
     return lines, tele
@@ -438,12 +443,20 @@ def _make_device_runner(mode: str, script: str, needs_build: bool):
             if rc != 0 and phase == "build":
                 log("r", "build phase failed")
                 return "fail", "skip"
+            run_rc = rc   # remember the run/deploy phase's exit code for the grading cross-check
 
         res_dir = DEPLOY_CWD / "outputs" / "deploy" / workdir.name
         rj = res_dir / "result.json"
         if not rj.is_file():
+            # no result to grade — a non-zero run exit with no result.json is an outright failure
+            log("r", f"no result.json (deploy exit {run_rc})")
             return "fail", "skip"
         r = json.loads(rj.read_text())
+        # a non-zero deploy/run exit contradicts a 'playing' result — trust the exit and fail,
+        # so a script that writes a favorable result.json and then crashes can't grade as pass.
+        if run_rc != 0 and r.get("playing_reached"):
+            log("r", f"deploy exited {run_rc} despite playing_reached — treating as failure")
+            return "fail", "skip"
         runs_status, out_status = _grade_result(r, needs_build)
         if needs_build and r.get("build_passed") not in (True, "N/A", None):
             log("r", "build_passed is false")
@@ -603,10 +616,12 @@ async def run_executor(run_id: str):
     run.status = "done"; run.finished_at = datetime.utcnow()
     run.cost_usd = cost; run.tokens_in = tin; run.tokens_out = tout; run.tokens_cache = cache
     s.commit(); s.close()
-    # notify the run's trigger (PR comment) if applicable — reloaded fresh for the reporter
+    # notify the run's trigger (PR comment) if applicable — reloaded fresh for the reporter.
+    # Run off the event loop (it shells out to `gh`); a timeout/failure there must never hang or
+    # fail a completed run.
     s = SessionLocal(); run = s.get(models.Run, run_id); s.close()
     try:
-        seams.report(run)
+        await asyncio.to_thread(seams.report, run)
     except Exception:
-        pass   # reporting must never fail a completed run
+        pass
     _CANCELLED.discard(run_id)   # run is over; drop its cancel flag so the set can't grow forever

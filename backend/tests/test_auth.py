@@ -17,6 +17,22 @@ def test_writes_open_when_auth_disabled(client):
     client.delete(f"/api/suites/{r.json()['suite_id']}")
 
 
+def test_check_config_rejects_default_secret_when_enabled(monkeypatch):
+    """Review fix (HIGH): auth on + default signing secret = forgeable cookies. Startup must refuse."""
+    import pytest
+    monkeypatch.setenv("AUTH_ENABLED", "1")
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    with pytest.raises(RuntimeError):
+        auth.check_config()
+    # with a real secret it's fine
+    monkeypatch.setenv("SESSION_SECRET", "a-strong-secret")
+    auth.check_config()   # no raise
+    # and when auth is disabled, the default secret is tolerated
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.delenv("AUTH_ENABLED", raising=False)
+    auth.check_config()   # no raise
+
+
 def test_cookie_sign_verify_roundtrip():
     c = auth.sign("alice")
     assert auth.verify(c) == "alice"

@@ -32,6 +32,7 @@ app = FastAPI(title="QIM SDK Skill Evaluator")
 
 @app.on_event("startup")
 def _startup() -> None:
+    auth.check_config()                    # refuse to start with auth on but a default signing secret
     init_db()
     n = executor.reconcile_interrupted()   # fail any runs orphaned by a prior restart/crash
     if n:

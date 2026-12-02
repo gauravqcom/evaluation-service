@@ -41,11 +41,14 @@ def generate(outcome, prompt_text, skill_dir, workdir, model, effort, profile, g
         raise RuntimeError("[mock] simulated generation failure")
 
     names = _golden_names(golden_elems)
-    if outcome == "fail-missing" and names:
-        # drop the first non-plumbing element so static grade reports a real 'missing core'
+    if outcome == "fail-missing":
+        # must omit a REQUIRED (non-plumbing) element so static_grade reports a real 'missing core'.
+        # If the golden has no non-plumbing element to drop (degenerate/empty golden), the omission
+        # wouldn't fail grading — so render an empty entry, guaranteeing every required element is
+        # missing. Never silently become a false pass.
         from .executor import PLUMBING
-        droppable = next((n for n in names if n not in PLUMBING), names[0])
-        names = [n for n in names if n != droppable]
+        required = [n for n in names if n not in PLUMBING]
+        names = [n for n in names if n != required[0]] if required else []
 
     workdir.mkdir(parents=True, exist_ok=True)
     entry = workdir / profile.primary_entry
@@ -62,6 +65,11 @@ def generate(outcome, prompt_text, skill_dir, workdir, model, effort, profile, g
 
     lines = [["m", f"[mock] generating with {model} (effort={effort})"],
              ["g", f"[mock] wrote {', '.join(profile.entry_files)}"]]
+    # stream the lines into the live Generate step, like the real generator's emit() does, so a
+    # mock run's step log isn't blank in the UI.
+    if step_id is not None:
+        from .executor import _append_step
+        _append_step(step_id, lines)
     tele = {"cost": 0.0, "turns": 1, "session": "mock", "stop": "end_turn",
             "tin": 0, "tout": 0, "cache": 0, "failed": False}
     return lines, tele

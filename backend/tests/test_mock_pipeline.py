@@ -54,3 +54,17 @@ def test_device_not_required_skips(run_mock):
     status, verdict, gates, _ = _case(rid)
     assert gates["runs"] == "skip" and gates["output"] == "skip"
     assert status == "ok"                     # static pass + legit skips = pass
+
+
+def test_fail_missing_drops_a_required_element(tmp_path):
+    """Review fix: 'fail-missing' must omit a REQUIRED (non-plumbing) element, never a plumbing one
+    (which static_grade ignores → false pass). Exercise the mock renderer directly for clarity."""
+    from app import mocks, skills
+    prof = skills.get("py")
+    golden = {"imsdk": ["qtimlvconverter"], "opensource": ["filesrc", "queue", "tee"]}
+    wd = tmp_path / "wd"
+    # mocks.generate(outcome, prompt_text, skill_dir, workdir, model, effort, profile, golden, step_id)
+    mocks.generate("fail-missing", "p", tmp_path, wd, "m", "low", prof, golden, None)
+    got = set(prof.extractor((wd / prof.primary_entry).read_text(encoding="utf-8")))
+    # the required imsdk element must be the one dropped; plumbing may remain
+    assert "qtimlvconverter" not in got, "fail-missing must drop the required element"
