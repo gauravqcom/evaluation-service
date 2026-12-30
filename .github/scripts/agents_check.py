@@ -588,7 +588,7 @@ def _call_claude(files: list[ChangedFile], candidates: list[Candidate], agents_m
     if os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         env["ANTHROPIC_AUTH_TOKEN"] = os.environ["ANTHROPIC_AUTH_TOKEN"]
 
-    opts = ClaudeAgentOptions(model="claude-sonnet-5", tools=[], strict_mcp_config=True,
+    opts = ClaudeAgentOptions(model="anthropic::claude-5-sonnet", tools=[], strict_mcp_config=True,
                               permission_mode="bypassPermissions", setting_sources=[],
                               include_partial_messages=False, max_turns=AI_MAX_TURNS,
                               max_budget_usd=AI_MAX_BUDGET_USD, env=env)

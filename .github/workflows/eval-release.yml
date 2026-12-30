@@ -40,7 +40,7 @@ jobs:
             '{source:{kind:"portal"},
               skill:{name:$skill,source:{kind:"git",ref:$ref}},
               suite:{id:$suite},
-              generation:{model:"claude-sonnet-5",effort:"low"},
+              generation:{model:"anthropic::claude-5-sonnet",effort:"low"},
               device:{required:true}}')
           curl -fsS -X POST "$BACKEND/api/runs" \
             -H 'Content-Type: application/json' \

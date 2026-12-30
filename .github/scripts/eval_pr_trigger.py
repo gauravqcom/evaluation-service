@@ -176,7 +176,7 @@ def _main() -> None:
                 "source": {"kind": "pr", "pr_repo": REPO, "pr_number": int(PR)},
                 "skill": {"name": skill_name, "source": {"kind": "git", "ref": SHA}},
                 "suite": {"id": "default"},
-                "generation": {"model": "claude-sonnet-5", "effort": "low"},
+                "generation": {"model": "anthropic::claude-5-sonnet", "effort": "low"},
                 "device": {"required": True},
             }
             run_id = backend_post("/api/runs", body)["run_id"]
