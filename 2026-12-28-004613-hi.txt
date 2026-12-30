@@ -1,0 +1,23 @@
+ ▐▛███▜▌   Claude Code v2.1.205
+▝▜█████▛▘  Opus 4.8 (1M context) · API Usage Billing
+  ▘▘ ▝▝    ~\Workspace\evaluation-service
+
+
+❯ hi                                                                            
+
+● API Error: Request rejected (429) · Your monthly cost overflow 
+  allowance has been exceeded. Go to AI Control Plane (go/aicp) to 
+  request approval for a higher allowance.
+
+✻ Cooked for 0s
+
+❯ /model                                                                        
+  ⎿  Set model to Sonnet 5 and saved as your default for new sessions
+
+❯ hi                                                                            
+
+● API Error: Request rejected (429) · Your monthly cost overflow 
+  allowance has been exceeded. Go to AI Control Plane (go/aicp) to 
+  request approval for a higher allowance.
+
+✻ Brewed for 0s

@@ -64,8 +64,8 @@ def test_rollup_counts():
 def test_workflow_yaml_valid():
     pytest.importorskip("yaml", reason="pyyaml not installed; skip YAML structural check")
     import yaml
-    for name in ("eval-pr.yml", "eval-release.yml"):
-        doc = yaml.safe_load((REPO / ".github" / "workflows" / name).read_text())
-        assert "jobs" in doc and "eval" in doc["jobs"]
+    for name in ("eval-pr.yml", "eval-release.yml", "agents-check.yml"):
+        doc = yaml.safe_load((REPO / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+        assert "jobs" in doc and len(doc["jobs"]) >= 1
         # `on:` parses to the boolean True key in YAML 1.1 — accept either form
         assert ("on" in doc) or (True in doc)

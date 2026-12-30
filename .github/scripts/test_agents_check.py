@@ -218,7 +218,7 @@ def test_ai_judgment_api_error_degrades_gracefully(monkeypatch):
     candidates = [ac.Candidate(check_id="cross-skill-reference", file="f.md", snippet="...")]
     advisory, errors = ac.run_ai_judgment([], candidates, "")
     assert advisory == []
-    assert len(errors) == 1 and "AI-judgment step failed" in errors[0]
+    assert len(errors) == 1 and "AI review step failed" in errors[0]
 
 
 def test_ai_judgment_no_candidates_no_new_files_short_circuits(monkeypatch):
@@ -296,10 +296,10 @@ def test_render_blocking_and_advisory_and_skipped():
         blocking=[ac.Finding(check_id="no-test-files", file="t.py", message="m", blocking=True)],
         advisory=[ac.Finding(check_id="cross-skill-reference", file="s.md", message="m2", blocking=False)],
         skipped=[("file-placement", "alice")],
-        errors=["AI-judgment step failed"])
+        errors=["AI review step failed — advisory checks could not run. See job log for details."])
     out = ac.render_check_comment(result)
-    assert "no-test-files" in out and "cross-skill-reference" in out
-    assert "alice" in out and "AI-judgment step failed" in out
+    assert "No test files" in out and "Cross-skill coupling" in out
+    assert "alice" in out and "AI review step failed" in out
 
 
 def test_render_skipped_content_files_shown():

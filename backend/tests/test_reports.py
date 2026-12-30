@@ -56,6 +56,30 @@ def test_rollup_mixed_with_fail_is_fail(client):
     assert roll["overall"] == "fail"
 
 
+def test_rollup_partial_cancel_with_pass_is_incomplete_not_pass(client):
+    """The bug this guards against: 1 pass + 2 cancelled + 0 fail used to roll up to 'pass' in
+    reports.run_rollup but 'fail' in the dashboard's old, separate repository._run_status — a
+    run that was only partially evaluated must not be reported as a full pass on either
+    surface, and the two must agree (repository._run_status now delegates to
+    reports.run_rollup — see repository.py)."""
+    from app import models, reports, repository
+    from app.db import SessionLocal
+    s = SessionLocal()
+    rid = "run-partialcxl-test"
+    s.add(models.Run(id=rid, skill_id="py", source_kind="git", version="H", resolved_sha="abc",
+                     model="m", effort="low", device_required=False, suite_label="Default", status="done"))
+    for i, st in enumerate(["ok", "cancelled", "cancelled"]):
+        s.add(models.Case(id=f"c-{rid}-{i}", run_id=rid, test_id="py-01", status=st, verdict=st))
+    s.commit()
+    r = s.get(models.Run, rid)
+    roll = reports.run_rollup(r)
+    dashboard_status = repository._run_status(r)
+    s.close()
+    assert roll["overall"] == "incomplete"
+    assert roll["passed"] == 1
+    assert dashboard_status == "incomplete"   # agrees with the PR-comment rollup above
+
+
 def test_naming_scheme(client):
     # run ids are run-<skill>-<hex>; case ids are case-<run_id>-<n>; suite ids suite-<hex>
     rr = client.post("/api/runs", json={

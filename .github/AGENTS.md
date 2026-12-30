@@ -5,7 +5,7 @@ This folder has two kinds of CI, kept deliberately separate:
 - **`eval-pr.yml`** / **`eval-release.yml`** — does the generated code actually *work*? Triggers
   real Claude generation + a real device run on the self-hosted `qim-device` runner. See
   `../design-v2/DESIGN.md` §6b for how it works; `eval_pr_trigger.py` is its skill-detection logic.
-- **`agents-check.yml`** — does a skill *look* right? Structural/governance checks on a PR's
+- **`skill-check.yml`** — does a skill *look* right? Structural/governance checks on a PR's
   diff under `skills/prod/**` — file placement, no cross-skill references, no self-referential
   version language, no stray/test files. This file covers that one.
 

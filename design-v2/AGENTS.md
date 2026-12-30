@@ -11,10 +11,12 @@ commit messages or code alone.
    original much-larger design, the pivot to what was actually built and why, every commit in
    order, and why the evaluator stopped trusting a skill's own verify script. Read this first —
    everything else assumes you know this story.
-2. **[`DESIGN.md`](DESIGN.md)** — the current operational design: system diagram, pipeline,
-   grading contract, `RunRequest` shape, data model, API/UI surface, GitHub PR trigger, Agent SDK
-   generation details, configuration. Describes the system **as it exists today**, not a future
-   or aspirational state.
+2. **[`DESIGN.md`](DESIGN.md)** — the complete, self-contained, start-to-finish design doc:
+   plain-language motivation, system diagram, core concepts, the mock/real seam pattern, golden
+   authoring, pipeline, run/case state machine, data model, grading, device deploy modes, auth,
+   configuration, deployment topology, current live status, glossary, and a file map. Written to
+   be read top-to-bottom on its own — if you only read one file in this folder, read this one.
+   Describes the system **as it exists today**, not a future or aspirational state.
 3. **[`progress/CONSTRAINTS.md`](progress/CONSTRAINTS.md)** — every constraint and assumption the
    system currently operates under (one device, one host, SQLite not Postgres, no auth beyond
    loopback trust, regex-based grading, etc.), each with *why* it exists, *where* it's enforced in
@@ -36,13 +38,17 @@ commit messages or code alone.
    the most recent cleanup pass, if you're continuing or reviewing that work specifically.
 10. **[`PR_AUTOMATION.md`](PR_AUTOMATION.md)** — only if you're working on CI/PR automation next;
    a reviewed design, superseded in specifics by PLAN.md/MICROPLAN.md where they overlap.
+11. **[`../.github/AGENTS.md`](../.github/AGENTS.md)** — the CI governance checks (structural
+   rules on skill PRs, separate from the functional eval above): what each check does, bot vs.
+   AI, blocking vs. advisory, and how to add a new one.
 
 ## Files
 
 | File | What it is | Read it when |
 |---|---|---|
 | [`DESIGN.md`](DESIGN.md) | The current operational design — what exists today. | You need to understand how the evaluator works, or are about to change it and need to know what's load-bearing. |
-| [`PR_AUTOMATION.md`](PR_AUTOMATION.md) | Reviewed design, not yet implemented: per-skill release/PR test suite selections (real prompts, not invented), the two-workflow trigger pattern, and an `AGENTS.md`-compliance check design (bot checks vs. genuine AI judgment calls). No `.github/workflows/*.yml` files exist in this repo yet. | You're about to build the GitHub Actions workflow files, or need to decide what belongs in a bot check vs. a checklist vs. an AI pass. |
+| [`PR_AUTOMATION.md`](PR_AUTOMATION.md) | Reviewed design: per-skill release/PR test suite selections (real prompts, not invented) and the original research behind the bot-vs-AI check split. `eval-pr.yml`/`eval-release.yml` are built and live; the governance-check half of this design (`agents-check.yml`) is built too — see `../.github/AGENTS.md` for what actually shipped vs. what's still a follow-up. | You need to decide what belongs in a bot check vs. a checklist vs. an AI pass, or want the original research behind an existing check. |
+| [`../.github/AGENTS.md`](../.github/AGENTS.md) | The CI governance checks on skill PRs (file placement, no cross-skill references, no self-referential version language, no stray/test files) — bot vs. AI, blocking vs. advisory, exception mechanism, and the recipe for adding a new check. | You're adding a new governance check, or need to know why one fired / how to request an exception. |
 | [`blocks.html`](blocks.html) | Teaching page: Claude Agent SDK basics as independent evolving tabs — each tab shows the whole system at that stage, not a diff from the last. | You need to understand the Agent SDK mechanics this evaluator is built on, from zero. |
 | [`architecture-overview.html`](architecture-overview.html) | Teaching page: one logical system-flow diagram, kept at one abstraction level on purpose. | You need the 30-second mental model of how a case moves through the system. |
 | [`github-auth.html`](github-auth.html) | Teaching page: the GitHub self-hosted-runner auth and job-dispatch flow, named concretely (human PAT vs. short-lived runner registration token vs. the runner's persistent local identity vs. the workflow-scoped `GITHUB_TOKEN`). | You need to know exactly which credential does what in the GitHub integration, not just "a token." |
@@ -58,8 +64,13 @@ commit messages or code alone.
 ## Conventions this folder follows
 
 - **`DESIGN.md` describes what exists, not what's planned.** Forward-looking work goes in its own
-  doc (`PR_AUTOMATION.md`) or in `DESIGN.md §10 Next work`, not blended into current-state
+  doc (`PR_AUTOMATION.md`) or in `DESIGN.md §15 Open items`, not blended into current-state
   sections.
+- **Keep the project log current — after you change it, not just when asked.** After any
+  substantive change (feature, fix, deploy, workflow change), update `progress/STATUS.md` (so
+  "current state" stays true) and append one entry to `progress/CHANGELOG.md`, before ending your
+  turn. This is how another session — or another agent entirely — picks up from exactly where
+  you left off without reconstructing it from commit messages or chat history.
 - **Teaching pages are independent evolving tabs, not a diff-per-page.** Each tab is a complete
   picture at that stage, and the page states in bold what's new since the last tab.
 - **Progress docs don't get silently overwritten.** `CHANGELOG.md` is append-only (one entry per

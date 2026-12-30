@@ -524,8 +524,8 @@ def run_ai_judgment(files: list[ChangedFile], candidates: list[Candidate],
             result = _call_claude(files, candidates, agents_md)
     except Exception as e:  # noqa: BLE001
         print(f"[agents_check] AI step error ({type(e).__name__}): {e}", file=sys.stderr)
-        return [], ["AI-judgment step failed -- candidates below are unconfirmed, "
-                    "needs human review. See job log for details."]
+        return [], ["AI review step failed — advisory checks could not run. "
+                    "See job log for details."]
     file_map = {f.path: f for f in files}
     findings = []
     for v in result.get("violations", []):
@@ -647,12 +647,26 @@ def apply_exceptions(blocking: list[Finding], fetch_labels, fetch_actor) -> tupl
 _BOT_CHECK_IDS: list[tuple[str, str]] = [
     ("file-placement", "File placement"),
     ("no-test-files",  "No test files"),
-    ("no-pyc",         "No .pyc / __pycache__"),
+    ("no-pyc",         "No .pyc files"),
 ]
 _AI_CHECK_IDS = frozenset({
     "cross-skill-reference", "previous-iteration-language",
     "personal-device-path",  "agents-md-structural",
 })
+
+_CHECK_DISPLAY = {
+    "file-placement":              "File placement",
+    "no-test-files":               "No test files",
+    "no-pyc":                      "No .pyc files",
+    "cross-skill-reference":       "Cross-skill coupling",
+    "previous-iteration-language": "History / provenance language",
+    "personal-device-path":        "Personal device path",
+    "agents-md-structural":        "Structural compliance",
+}
+
+
+def _display(check_id: str) -> str:
+    return _CHECK_DISPLAY.get(check_id, check_id)
 
 
 def _check_cell(check_id: str, result: CheckRunResult) -> str:
@@ -671,7 +685,7 @@ def _check_cell(check_id: str, result: CheckRunResult) -> str:
 
 
 def _ai_cell(result: CheckRunResult) -> str:
-    ai_errors   = [e for e in result.errors if "AI" in e or "judgment" in e.lower()]
+    ai_errors   = [e for e in result.errors if "AI" in e or "review" in e.lower()]
     ai_advisory = [f for f in result.advisory if f.check_id in _AI_CHECK_IDS]
     if ai_errors:
         return "⚠️ step failed — see errors below"
@@ -689,7 +703,7 @@ def render_check_comment(result: CheckRunResult, skipped_content_files: list[str
     lines.append("|---|---|")
     for check_id, label in _BOT_CHECK_IDS:
         lines.append(f"| `{check_id}` | {_check_cell(check_id, result)} |")
-    lines.append(f"| AI governance | {_ai_cell(result)} |")
+    lines.append(f"| AI review | {_ai_cell(result)} |")
     if skipped_content_files:
         n = len(skipped_content_files)
         lines.append(f"| Content coverage | ⚠️ {n} file{'s' if n != 1 else ''} not content-checked |")
@@ -703,20 +717,20 @@ def render_check_comment(result: CheckRunResult, skipped_content_files: list[str
     if result.blocking:
         lines.append("### Blocking — merge is blocked until resolved\n")
         for f in result.blocking:
-            lines.append(f"- ❌ **{f.check_id}** `{f.file}`")
+            lines.append(f"- ❌ **{_display(f.check_id)}** `{f.file}`")
             lines.append(f"  {f.message}")
         lines.append("")
 
     if result.skipped:
         lines.append("### Exceptions applied\n")
         for check_id, who in result.skipped:
-            lines.append(f"- \U0001f6ab➡✅ **{check_id}** -- exception applied by @{who}")
+            lines.append(f"- \U0001f6ab➡✅ **{_display(check_id)}** -- exception applied by @{who}")
         lines.append("")
 
     if result.advisory:
         lines.append("### Advisory — AI-confirmed, not blocking\n")
         for f in result.advisory:
-            lines.append(f"- ⚠️ **{f.check_id}** `{f.file}` -- {f.message}")
+            lines.append(f"- ⚠️ **{_display(f.check_id)}** `{f.file}` -- {f.message}")
         lines.append("")
 
     if result.errors:

@@ -6,7 +6,7 @@
 # device/backend access, so they aren't coupled to hu-gaurmeht-lv's uptime, and this workflow can
 # ship to the real qualcomm/imsdk-skills with zero self-hosted-runner provisioning there. See
 # .github/AGENTS.md for the full design, the bot-vs-AI split, and how to add a new check.
-name: agents-check
+name: skill-check
 
 on:
   pull_request_target:
@@ -15,7 +15,7 @@ on:
       - "skills/prod/**"
 
 concurrency:
-  group: agents-check-${{ github.event.pull_request.number }}
+  group: skill-check-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 permissions:

@@ -1,0 +1,767 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eval Platform — Overview</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#2f81f7; --accent2:#1f6feb;
+    --green:#3fb950; --red:#f85149; --grey:#6e7681; --amber:#d29922; --purple:#bc8cff;
+    --radius:10px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  code, .mono { font-family:ui-monospace,SFMono-Regular,"SF Mono",Consolas,monospace; font-size:12px; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+
+  .app { display:flex; min-height:100vh; }
+
+  /* Sidebar */
+  aside {
+    width:240px; background:#010409; border-right:1px solid var(--line);
+    padding:16px 12px; position:sticky; top:0; height:100vh; flex-shrink:0;
+    overflow-y:auto;
+  }
+  .brand { display:flex; align-items:center; gap:9px; padding:6px 8px 14px; }
+  .brand .logo {
+    width:26px; height:26px; border-radius:7px;
+    background:linear-gradient(135deg,var(--accent),var(--purple));
+    display:grid; place-items:center; font-weight:800; color:#fff; font-size:14px;
+  }
+  .brand b { font-size:14px; }
+  .brand span { color:var(--muted); font-size:11px; display:block; }
+
+  nav a {
+    display:flex; align-items:center; gap:9px; width:100%;
+    color:var(--muted); padding:7px 10px; border-radius:7px;
+    font:inherit; font-size:13px; margin:1px 0; text-decoration:none;
+    transition:background .1s, color .1s;
+  }
+  nav a:hover { background:var(--panel); color:var(--text); }
+  nav a.active { background:var(--panel2); color:var(--text); font-weight:600; }
+  .ico { width:16px; text-align:center; opacity:.9; font-style:normal; }
+  .nav-sect {
+    color:#555c66; font-size:10px; text-transform:uppercase;
+    letter-spacing:.08em; padding:14px 10px 4px;
+  }
+
+  /* Main content */
+  main { flex:1; min-width:0; }
+  .content-wrap { padding:32px 36px 80px; max-width:960px; }
+
+  /* Section anchors */
+  section { margin-bottom:52px; }
+  section:first-child { margin-top:0; }
+
+  h1 { font-size:22px; margin:0 0 6px; }
+  h2 { font-size:18px; margin:0 0 14px; border-bottom:1px solid var(--line); padding-bottom:8px; }
+  h3 { font-size:14px; margin:22px 0 8px; color:var(--accent); font-weight:600; letter-spacing:.02em; }
+  h4 { font-size:13px; margin:16px 0 6px; color:var(--text); font-weight:600; }
+  p { margin:0 0 12px; color:var(--text); }
+  ul, ol { margin:0 0 12px; padding-left:22px; color:var(--text); }
+  li { margin-bottom:4px; }
+
+  .lead { font-size:14px; color:#cdd5df; line-height:1.7; }
+
+  /* Cards */
+  .card {
+    background:var(--panel); border:1px solid var(--line);
+    border-radius:var(--radius); padding:18px 20px; margin-bottom:16px;
+  }
+  .card-title {
+    font-size:13px; font-weight:700; margin-bottom:10px; color:var(--text);
+  }
+  .card-meta {
+    display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;
+  }
+
+  /* Pills / badges */
+  .pill {
+    display:inline-block; padding:2px 9px; border-radius:999px;
+    font-size:11px; font-weight:600; border:1px solid var(--line);
+  }
+  .pill.blue  { color:var(--accent); border-color:#1a3a63; background:#0d1f38; }
+  .pill.green { color:var(--green);  border-color:#204d2b; background:#0f2417; }
+  .pill.amber { color:var(--amber);  border-color:#4d3c10; background:#231c07; }
+  .pill.grey  { color:var(--muted);  border-color:var(--line); background:var(--panel2); }
+  .pill.purple{ color:var(--purple); border-color:#3a2a5a; background:#1a132a; }
+  .pill.red   { color:var(--red);    border-color:#5a1f1f; background:#2a1414; }
+
+  /* KV grid */
+  .kv { display:grid; grid-template-columns:160px 1fr; gap:5px 14px; font-size:13px; }
+  .kv .k { color:var(--muted); }
+  .kv .v { font-family:ui-monospace,monospace; font-size:12px; color:var(--text); }
+
+  /* Inline code */
+  code { background:var(--panel2); border:1px solid var(--line); border-radius:4px; padding:1px 5px; }
+
+  /* Mermaid diagram container */
+  .diagram-wrap {
+    background:var(--panel); border:1px solid var(--line);
+    border-radius:var(--radius); padding:20px; margin:16px 0;
+    overflow-x:auto;
+  }
+  .mermaid { display:flex; justify-content:center; }
+
+  /* Workflow table */
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  tr:last-child td { border-bottom:none; }
+
+  /* Dividers */
+  hr { border:none; border-top:1px solid var(--line); margin:30px 0; }
+
+  /* Advisory banner */
+  .banner {
+    background:#0d1f38; border:1px solid #1a3a63; color:#cfe3ff;
+    padding:10px 14px; border-radius:8px; font-size:12px; margin:12px 0 18px;
+  }
+  .banner strong { color:var(--accent); }
+
+  /* Section header with badge */
+  .sh { display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+  .sh h2 { border:none; padding:0; margin:0; }
+</style>
+</head>
+<body>
+<div class="app">
+
+<!-- Sidebar -->
+<aside>
+  <div class="brand">
+    <div class="logo">Q</div>
+    <div><b>QIMSDK Eval</b><span>platform overview</span></div>
+  </div>
+  <nav>
+    <a href="#what-it-is" class="active"><i class="ico">&#9632;</i> What it is</a>
+    <a href="#how-it-works"><i class="ico">&#9654;</i> How it works</a>
+    <a href="#runner"><i class="ico">&#9728;</i> Self-hosted runner</a>
+    <div class="nav-sect">Workflows</div>
+    <a href="#wf-agents-check"><i class="ico">&#10003;</i> agents-check</a>
+    <a href="#wf-skill-pr-review"><i class="ico">&#9679;</i> skill-pr-review</a>
+    <a href="#wf-eval-pr"><i class="ico">&#9654;</i> eval-pr</a>
+    <a href="#wf-skills-release"><i class="ico">&#9733;</i> skills-release</a>
+    <a href="#wf-upstream-sync"><i class="ico">&#8635;</i> upstream-sync</a>
+    <a href="#wf-doc-sync"><i class="ico">&#9998;</i> doc-sync</a>
+    <div class="nav-sect">Skills</div>
+    <a href="#sk-pr-governance"><i class="ico">&#9632;</i> pr-governance-review</a>
+    <a href="#sk-pr-content"><i class="ico">&#9632;</i> pr-content-review</a>
+    <a href="#sk-skills-release"><i class="ico">&#9632;</i> skills-release</a>
+    <a href="#sk-upstream-sync"><i class="ico">&#9632;</i> qimsdk-upstream-sync</a>
+    <a href="#sk-doc-sync"><i class="ico">&#9632;</i> doc-sync</a>
+  </nav>
+</aside>
+
+<!-- Main content -->
+<main>
+<div class="content-wrap">
+
+<!-- ===== WHAT IT IS ===== -->
+<section id="what-it-is">
+  <h1>Eval Platform Overview</h1>
+  <p class="lead">
+    The QIM SDK Skill Evaluator is an automated pipeline that checks whether Claude Code skills
+    for the QIM SDK still produce correct, working code after each change. When a developer opens
+    a pull request against <code>imsdk-skills</code>, several GitHub Actions workflows fire:
+    structural governance checks run on GitHub-hosted runners, and a deeper eval run executes on
+    a self-hosted Linux host that holds a real Snapdragon device over SSH. Each workflow invokes
+    Claude either directly (via <code>claude --skill ...</code>) or through the eval backend, and
+    posts results back to the PR as a comment. The same backend can also be driven manually from
+    a browser dashboard, independent of any PR.
+  </p>
+  <div class="banner">
+    <strong>Live status:</strong> self-hosted runner <code>hu-gaurmeht-lv-qim-device</code> is
+    online against the private fork <code>gauravqcom/imsdk-skills</code>. <code>EVAL_MOCK=0</code>
+    — all runs invoke real Claude and the real device.
+  </div>
+</section>
+
+<!-- ===== HOW IT WORKS ===== -->
+<section id="how-it-works">
+  <div class="sh"><h2>How it works</h2></div>
+  <p>
+    The sequence below shows what happens from the moment a developer pushes to a PR through to
+    results appearing on that PR. Each workflow fires independently; the arrows between them
+    represent data or gate dependencies, not direct calls.
+  </p>
+  <div class="diagram-wrap">
+    <div class="mermaid">
+sequenceDiagram
+  actor Dev as Developer
+  participant PR as GitHub PR
+  participant GH_hosted as GitHub-hosted runner
+  participant self_hosted as Self-hosted runner (hu-gaurmeht-lv)
+  participant Backend as eval-backend.service
+  participant Device as Real device (iq-9075-evk)
+  participant Claude as Claude (Agent SDK)
+
+  Dev->>PR: push to skills/prod/** or mark ready-for-review
+
+  PR->>GH_hosted: dispatch agents-check.yml (automatic)
+  GH_hosted->>Claude: agents_check.py -- one Claude call via pr-governance-review skill
+  GH_hosted-->>PR: advisory governance findings comment
+
+  Dev->>PR: manually trigger skill-pr-review
+  PR->>self_hosted: dispatch skill-pr-review.yml
+  self_hosted->>Claude: claude --skill pr-content-review/SKILL.md
+  self_hosted-->>PR: structured JSON review comment
+
+  PR->>self_hosted: dispatch eval-pr.yml (automatic)
+  self_hosted->>Backend: GET /api/runs (debounce check)
+  self_hosted->>Backend: POST /api/runs (source=pr, skill, commit SHA)
+  Note over Backend: job step exits; run lives in backend process
+  Backend->>Claude: headless Agent SDK session per test case
+  Claude-->>Backend: generated code artifact
+  Backend->>Device: deploy + run over SSH
+  Device-->>Backend: result.json (playing_reached, output_file_size)
+  Backend->>PR: gh pr comment (pass/fail verdict per case)
+    </div>
+  </div>
+</section>
+
+<!-- ===== SELF-HOSTED RUNNER ===== -->
+<section id="runner">
+  <div class="sh"><h2>Self-hosted runner</h2></div>
+
+  <div class="card">
+    <div class="card-title">Machine: hu-gaurmeht-lv</div>
+    <p>An internal Linux host that runs both the eval backend and the GitHub Actions runner. Neither
+    service needs inbound network access from outside the machine; the runner polls GitHub for
+    dispatched jobs, and the backend only listens on <code>0.0.0.0:8000</code> for loopback and
+    LAN calls.</p>
+    <div class="kv">
+      <span class="k">Platform</span>   <span class="v">Linux (interim team-testing host)</span>
+      <span class="k">Runner labels</span> <span class="v">self-hosted, qim-device</span>
+      <span class="k">Runner name</span>  <span class="v">hu-gaurmeht-lv-qim-device</span>
+      <span class="k">Registered to</span> <span class="v">gauravqcom/imsdk-skills (private fork)</span>
+    </div>
+  </div>
+
+  <h3>Services</h3>
+  <div class="card">
+    <div class="card-title"><code>eval-backend.service</code></div>
+    <p>
+      A <code>systemd --user</code> unit running <code>uvicorn</code> on port 8000.
+      Hosts the FastAPI backend: accepts run requests, orchestrates the
+      provision-generate-grade-device pipeline, stores results in SQLite, and posts
+      PR comments via <code>gh pr comment</code> using its own standing
+      <code>GITHUB_TOKEN</code>. Enabled with <code>loginctl enable-linger</code> so it
+      survives logout and reboot.
+    </p>
+    <div class="kv">
+      <span class="k">Binds</span>      <span class="v">0.0.0.0:8000</span>
+      <span class="k">Auth</span>       <span class="v">AUTH_ENABLED=0 (dev/team-testing phase)</span>
+      <span class="k">Mock mode</span>  <span class="v">EVAL_MOCK=0 (real Claude + real device)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><code>eval-runner.service</code></div>
+    <p>
+      A <code>systemd --user</code> unit wrapping the GitHub Actions self-hosted runner process.
+      It polls GitHub for dispatched jobs on the <code>qim-device</code> label, checks out the
+      minimal repo subset each workflow requests, and executes workflow steps locally.
+      Because the backend is co-located on the same machine, the runner's
+      <code>POST /api/runs</code> call goes over loopback with no authentication required
+      (loopback exemption in the backend auth layer).
+    </p>
+  </div>
+
+  <h3>How Claude Code is invoked</h3>
+  <p>
+    Two distinct invocation paths are used, depending on the workflow:
+  </p>
+  <ul>
+    <li>
+      <strong>Direct <code>claude</code> CLI</strong> — workflows like
+      <code>skill-pr-review</code>, <code>skills-release</code>, <code>upstream-sync</code>,
+      and <code>doc-sync</code> run <code>claude --dangerously-skip-permissions --skill
+      &lt;SKILL.md&gt; "..."</code> as a shell step. The runner invokes Claude Code as a
+      subprocess; the skill file is passed explicitly via <code>--skill</code>. Claude reads
+      the skill instructions, performs its work (fetching diffs, editing files, running
+      checks), and writes output to stdout or files that the next workflow step can consume.
+    </li>
+    <li>
+      <strong>Agent SDK (programmatic, headless)</strong> — the eval backend drives Claude via
+      the Agent SDK (<code>claude_agent_sdk.query</code>) for the code-generation step inside
+      each eval case. No human is at the keyboard; the backend passes the absolute path to the
+      pinned <code>SKILL.md</code> and a prompt, capped at <code>GEN_MAX_TURNS</code> and
+      <code>GEN_MAX_BUDGET_USD</code> ($2 / 40 turns by default).
+    </li>
+  </ul>
+
+  <h3>Real device (iq-9075-evk)</h3>
+  <p>
+    The eval backend deploys generated code to and runs it on a real Snapdragon device over SSH.
+    The device runs nothing of this system persistently; it is a pure SSH target. After a device
+    run, the backend reads back a <code>result.json</code> written by the deploy script, which
+    records whether the GStreamer pipeline reached the <code>PLAYING</code> state and whether the
+    output file is present and non-empty.
+  </p>
+</section>
+
+<hr>
+
+<!-- ===== WORKFLOWS ===== -->
+<section id="workflows-header">
+  <h2>Workflow tree</h2>
+  <p>
+    Six GitHub Actions workflows live in <code>.github/workflows/</code>. Five fire within the
+    <code>imsdk-skills</code> repository; <code>eval-pr.yml</code> lives in the
+    <code>evaluation-service</code> repository but is dispatched by the self-hosted runner
+    registered to <code>imsdk-skills</code>. The table below summarizes all six, followed by
+    per-workflow detail sections.
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Workflow</th>
+        <th>Trigger</th>
+        <th>Runner</th>
+        <th>Skill used</th>
+        <th>Nature</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>agents-check.yml</code></td>
+        <td>PR opened / sync / labeled</td>
+        <td><span class="pill blue">github-hosted</span></td>
+        <td><code>pr-governance-review</code></td>
+        <td><span class="pill amber">advisory</span></td>
+      </tr>
+      <tr>
+        <td><code>skill-pr-review.yml</code></td>
+        <td>Manual (<code>workflow_dispatch</code>)</td>
+        <td><span class="pill green">self-hosted</span></td>
+        <td><code>pr-content-review</code></td>
+        <td><span class="pill amber">advisory</span></td>
+      </tr>
+      <tr>
+        <td><code>eval-pr.yml</code></td>
+        <td>PR ready-for-review / push</td>
+        <td><span class="pill green">self-hosted</span></td>
+        <td>eval backend (Agent SDK)</td>
+        <td><span class="pill blue">informational</span></td>
+      </tr>
+      <tr>
+        <td><code>skills-release.yml</code></td>
+        <td>Manual, with version input</td>
+        <td><span class="pill green">self-hosted</span></td>
+        <td><code>skills-release</code></td>
+        <td><span class="pill blue">maintenance</span></td>
+      </tr>
+      <tr>
+        <td><code>upstream-sync.yml</code></td>
+        <td>Manual</td>
+        <td><span class="pill green">self-hosted</span></td>
+        <td><code>qimsdk-upstream-sync</code></td>
+        <td><span class="pill blue">maintenance</span></td>
+      </tr>
+      <tr>
+        <td><code>doc-sync.yml</code></td>
+        <td>Manual</td>
+        <td><span class="pill green">self-hosted</span></td>
+        <td><code>doc-sync</code></td>
+        <td><span class="pill blue">maintenance</span></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- agents-check -->
+<section id="wf-agents-check">
+  <div class="sh"><h2>agents-check.yml</h2><span class="pill blue">github-hosted</span><span class="pill amber">advisory</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: governance</span>
+      <span class="pill grey">ubuntu-latest</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>  <span class="v">pull_request: opened, synchronize, labeled, unlabeled on skills/prod/**</span>
+      <span class="k">Runner</span>   <span class="v">ubuntu-latest (GitHub-hosted, no self-hosted dependency)</span>
+      <span class="k">Skill</span>    <span class="v">.github/skills/pr-governance-review/SKILL.md</span>
+      <span class="k">Skip when</span> <span class="v">PR is a draft</span>
+      <span class="k">Concurrency</span> <span class="v">agents-check-{PR number}, cancel-in-progress</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Sparse-checks out only <code>.github/scripts</code> and the governance-review skill directory.</li>
+    <li>Installs <code>claude-agent-sdk</code> (pinned version).</li>
+    <li>Runs <code>agents_check.py</code>, which: collects the changed files under <code>skills/prod/**</code> via the GitHub API, runs deterministic substring searches to generate candidate violations (personal device paths, self-referential version language, cross-skill references), passes all candidates plus the full changed-file text and <code>AGENTS.md</code> in one prompt to Claude using the <code>pr-governance-review</code> skill, and posts the confirmed findings as an advisory PR comment.</li>
+  </ul>
+  <h4>Output</h4>
+  <p>An advisory PR comment listing confirmed governance violations (or a clean pass). Results are
+  never blocking — a PR can merge regardless of findings from this workflow.</p>
+</section>
+
+<!-- skill-pr-review -->
+<section id="wf-skill-pr-review">
+  <div class="sh"><h2>skill-pr-review.yml</h2><span class="pill green">self-hosted</span><span class="pill amber">advisory</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: content review</span>
+      <span class="pill grey">qim-device runner</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>  <span class="v">workflow_dispatch with input: pr_number</span>
+      <span class="k">Runner</span>   <span class="v">self-hosted, qim-device (hu-gaurmeht-lv)</span>
+      <span class="k">Skill</span>    <span class="v">.github/skills/pr-content-review/SKILL.md</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Checks out the PR head commit.</li>
+    <li>Fetches the PR diff to <code>/tmp/pr-diff.patch</code> and PR title/body JSON to <code>/tmp/pr-meta.json</code>.</li>
+    <li>Copies the catalog reference files (<code>plugin-catalog.md</code>, <code>model-catalog.md</code>, <code>inference-runtimes.md</code>) from all three builders into <code>/tmp/pr-review-catalog/</code>.</li>
+    <li>Invokes <code>claude --dangerously-skip-permissions --skill .github/skills/pr-content-review/SKILL.md --print "..."</code>, passing paths to the diff, metadata, and catalog files.</li>
+    <li>Posts the structured JSON output as a PR comment via <code>gh pr comment</code>.</li>
+  </ul>
+  <h4>Output</h4>
+  <p>A fenced JSON block covering five checks: catalog consistency, verifier/artifact-contract
+  consistency, SKILL.md routing completeness, PR description accuracy, and PR checklist applicability.
+  Posted as a PR comment; advisory only.</p>
+</section>
+
+<!-- eval-pr -->
+<section id="wf-eval-pr">
+  <div class="sh"><h2>eval-pr.yml</h2><span class="pill green">self-hosted</span><span class="pill blue">eval result</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: skill evaluation</span>
+      <span class="pill grey">qim-device runner</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>    <span class="v">pull_request: ready_for_review, synchronize, reopened on skills/prod/**</span>
+      <span class="k">Runner</span>     <span class="v">self-hosted, qim-device (hu-gaurmeht-lv)</span>
+      <span class="k">Skill</span>      <span class="v">None directly — invokes the eval backend via HTTP</span>
+      <span class="k">Skip when</span>  <span class="v">PR is a draft</span>
+      <span class="k">Concurrency</span> <span class="v">eval-pr-{PR number}, cancel-in-progress</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Sparse-checks out only <code>.github/scripts</code> (not the full skill content — the backend handles that from its own pinned clone).</li>
+    <li>Runs <code>eval_pr_trigger.py</code>, which:
+      <ul>
+        <li>Performs a debounce check: calls <code>GET /api/runs</code> to see if a run already exists for this exact commit SHA. If so, skips to avoid duplicate runs for rapid pushes.</li>
+        <li>Determines which skill(s) the PR actually touched from the changed-file list (a PR that only edits the cpp skill does not trigger a python eval).</li>
+        <li>Calls <code>POST /api/runs</code> for each affected skill, supplying <code>source.kind=pr</code>, the PR repo, PR number, and head commit SHA.</li>
+      </ul>
+    </li>
+    <li>The Actions job step exits immediately after the POST — it does not poll. The eval run lives entirely inside the long-running <code>eval-backend.service</code> process.</li>
+    <li>When the run finishes (minutes later), the backend posts the pass/fail verdict as a PR comment using its own standing <code>GITHUB_TOKEN</code>.</li>
+  </ul>
+  <h4>Pipeline inside the backend (per test case)</h4>
+  <ol>
+    <li><strong>Provision</strong> — <code>git archive</code> the pinned commit's skill folder.</li>
+    <li><strong>Generate</strong> — headless Claude Agent SDK session writes the declared output files.</li>
+    <li><strong>Static grade</strong> — extract code elements from the primary artifact, compare to the golden set.</li>
+    <li><strong>Device stage</strong> — deploy and run on <code>iq-9075-evk</code> over SSH, read back <code>result.json</code>.</li>
+    <li><strong>Store verdict</strong> — pass requires static pass and device gates pass or legitimately skipped.</li>
+  </ol>
+</section>
+
+<!-- skills-release -->
+<section id="wf-skills-release">
+  <div class="sh"><h2>skills-release.yml</h2><span class="pill green">self-hosted</span><span class="pill blue">maintenance</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: release management</span>
+      <span class="pill grey">qim-device runner</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>  <span class="v">workflow_dispatch with input: version (e.g. "1.3")</span>
+      <span class="k">Runner</span>   <span class="v">self-hosted, qim-device (hu-gaurmeht-lv)</span>
+      <span class="k">Skill</span>    <span class="v">.github/skills/skills-release/SKILL.md</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Checks out the full repo (full depth).</li>
+    <li>Runs <code>claude --dangerously-skip-permissions --skill .github/skills/skills-release/SKILL.md "..."</code>, passing the target version string.</li>
+    <li>Claude executes the skills-release skill: reads <code>skills.json</code>, enumerates <code>skills/prod/</code>, adds missing entries, refreshes stale descriptions and tags, bumps all <code>versions[].version</code> fields to the target version, writes the updated file, commits it, and opens a PR targeting <code>main</code>.</li>
+  </ul>
+  <h4>Output</h4>
+  <p>One open PR with the commit message <code>chore(skills.json): release v&lt;version&gt;</code>
+  and a description listing new skills added, entries updated, and version bumped across all entries.</p>
+</section>
+
+<!-- upstream-sync -->
+<section id="wf-upstream-sync">
+  <div class="sh"><h2>upstream-sync.yml</h2><span class="pill green">self-hosted</span><span class="pill blue">maintenance</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: upstream tracking</span>
+      <span class="pill grey">qim-device runner</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>  <span class="v">workflow_dispatch (no inputs — Claude prompts for the target commit interactively)</span>
+      <span class="k">Runner</span>   <span class="v">self-hosted, qim-device (hu-gaurmeht-lv)</span>
+      <span class="k">Skill</span>    <span class="v">.claude/skills/qimsdk-upstream-sync/SKILL.md (auto-discovered)</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Checks out the full repo including submodules (recursive, full depth).</li>
+    <li>Runs <code>claude --dangerously-skip-permissions "Run the qimsdk-upstream-sync skill..."</code>. Claude discovers the skill automatically from <code>.claude/skills/</code>.</li>
+    <li>The skill drives an 11-step workflow: asks for the target qimsdk commit, prepares the submodule, generates a complete diff, enumerates commits, reviews current skill structure, decides applicability per change area (once, across all three builders), synchronizes all applicable builder skills in one coordinated pass, onboards new reference applications to the pipeline cache, runs a final agent review, validates with mechanical checks, and opens a PR with the changes.</li>
+    <li>Critical design rule: applicability decisions are made once for all three builders together — no builder is updated independently before the others have been considered, preventing inconsistent conclusions.</li>
+  </ul>
+  <h4>Output</h4>
+  <p>One open PR containing coordinated updates to the applicable builder skills
+  (<code>qimsdk-gstreamer-app-builder</code>, <code>qimsdk-cpp-app-builder</code>,
+  <code>qimsdk-python-app-builder</code>) and a summary of what changed and why per change area.</p>
+</section>
+
+<!-- doc-sync -->
+<section id="wf-doc-sync">
+  <div class="sh"><h2>doc-sync.yml</h2><span class="pill green">self-hosted</span><span class="pill blue">maintenance</span></div>
+
+  <div class="card">
+    <div class="card-meta">
+      <span class="pill grey">Type: documentation maintenance</span>
+      <span class="pill grey">qim-device runner</span>
+    </div>
+    <div class="kv">
+      <span class="k">Trigger</span>  <span class="v">workflow_dispatch (no inputs)</span>
+      <span class="k">Runner</span>   <span class="v">self-hosted, qim-device (hu-gaurmeht-lv)</span>
+      <span class="k">Skill</span>    <span class="v">.claude/skills/doc-sync/SKILL.md (auto-discovered)</span>
+    </div>
+  </div>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Checks out the full repo (full depth).</li>
+    <li>Runs <code>claude "Run the doc-sync skill..."</code>. Claude discovers the skill automatically.</li>
+    <li>The skill: fetches and rebases onto the latest <code>main</code>, lists all tracked Markdown files and architecture docs, reads the files plausibly affected by branch commits, updates stale sections in <code>AGENTS.md</code>, <code>README.md</code>, <code>docs/QUICKSTART.md</code>, <code>skills-metadata/</code>, and relevant <code>docs/architecture/</code> files, and opens a PR if any file was changed.</li>
+    <li>Intended to run after committing skill changes, before opening a PR — it is a checklist item in the PR template.</li>
+  </ul>
+  <h4>Output</h4>
+  <p>Either a PR with updated documentation files, or a clean exit with a report that no files
+  needed updating. Reports which files were checked but left unchanged.</p>
+</section>
+
+<hr>
+
+<!-- ===== SKILLS ===== -->
+<section id="skills-header">
+  <h2>Skills</h2>
+  <p>
+    Five Claude Code skills are used by the workflows above. Two live in
+    <code>.github/skills/</code> (invoked explicitly via <code>--skill</code>) and two in
+    <code>.claude/skills/</code> (discovered automatically by Claude Code from the repository
+    root). The governance-review skill is invoked programmatically by a Python script rather
+    than via the CLI.
+  </p>
+</section>
+
+<!-- pr-governance-review -->
+<section id="sk-pr-governance">
+  <div class="sh"><h2>pr-governance-review</h2><span class="pill grey">.github/skills/pr-governance-review/SKILL.md</span></div>
+  <p>Used by: <code>agents-check.yml</code> (via <code>agents_check.py</code> and the Agent SDK Python library).</p>
+
+  <h4>What it checks</h4>
+  <ul>
+    <li><strong>Personal device paths</strong> — skill content must not embed file paths where a human first or last name appears as a path component (e.g. <code>/etc/mahendra</code>, <code>/home/gaurav</code>). Triggered by PR #32 where a developer's first name appeared in 460 lines of pipeline-cache files.</li>
+    <li><strong>Self-referential version language</strong> — skill content must not describe its own history, prior states, or circumstances under which guidance was recorded. Covers banned phrases ("previous iteration", "legacy version"), provenance timestamps ("device-verified 2026-10-15"), and device IP addresses embedded in catalog files.</li>
+    <li><strong>Cross-skill references</strong> — a skill's files must not name, depend on, or route work to another skill by its directory name. Each skill must be self-contained.</li>
+    <li><strong>AGENTS.md structural compliance</strong> — changed <code>skills/prod/**</code> files must conform to AGENTS.md rules: copyright/SPDX headers on source files, no <code>AGENTS.md</code> files inside individual skill directories, <code>skills.json</code> updated when a new skill is added.</li>
+  </ul>
+
+  <h4>Input</h4>
+  <ul>
+    <li><code>AGENTS.md</code> full text</li>
+    <li>Full text of every non-removed file changed under <code>skills/prod/**</code></li>
+    <li>Bot-flagged candidate violations: a list of <code>[check_id] file: ...snippet...</code> entries pre-screened by deterministic substring search in <code>agents_check.py</code></li>
+  </ul>
+
+  <h4>Output</h4>
+  <p>A single JSON object with two fields: <code>confirmed</code> (candidate violations the model judged real after reading full file context) and <code>extra</code> (structural violations the bot's search could not detect). No prose. Both fields must be present; empty arrays when there are no findings.</p>
+</section>
+
+<!-- pr-content-review -->
+<section id="sk-pr-content">
+  <div class="sh"><h2>pr-content-review</h2><span class="pill grey">.github/skills/pr-content-review/SKILL.md</span></div>
+  <p>Used by: <code>skill-pr-review.yml</code>.</p>
+
+  <h4>What it checks</h4>
+  <ul>
+    <li><strong>Catalog consistency</strong> — <code>plugin-catalog.md</code>, <code>model-catalog.md</code>, and <code>inference-runtimes.md</code> are independent copies in each of the three builders. A change to one builder's copy that is absent from the others is a divergence, unless the diff includes a written reason for the asymmetry.</li>
+    <li><strong>Verifier/artifact-contract consistency</strong> — when <code>artifact-contract.md</code> or <code>verify-*.sh</code> changes, the other must remain consistent: every contract rule must have a matching verifier check, and no verifier must enforce a rule the contract has removed.</li>
+    <li><strong>SKILL.md routing completeness</strong> — when a file is added under <code>references/</code>, <code>SKILL.md</code> must acknowledge it. Removal of a file without removing its routing entry is also flagged.</li>
+    <li><strong>PR description accuracy</strong> — the description must accurately represent the diff. Claims without diff evidence and behavioral changes not mentioned in the description are both flagged.</li>
+    <li><strong>PR checklist applicability</strong> — evaluates each PR template checklist item against the diff and flags items that apply and are unchecked in the description.</li>
+  </ul>
+
+  <h4>Input</h4>
+  <ul>
+    <li>PR number and repository</li>
+    <li>PR diff (<code>/tmp/pr-diff.patch</code>)</li>
+    <li>PR title and body JSON (<code>/tmp/pr-meta.json</code>)</li>
+    <li>Catalog reference files from all three builders (<code>/tmp/pr-review-catalog/</code>)</li>
+  </ul>
+
+  <h4>Output</h4>
+  <p>A single fenced JSON block covering all five checks, each with a <code>status</code>
+  (<code>pass</code> / <code>warn</code> / <code>fail</code>) and a <code>findings</code> or
+  <code>table</code> array. No prose paragraphs. The block is posted verbatim as a PR comment.</p>
+</section>
+
+<!-- skills-release skill -->
+<section id="sk-skills-release">
+  <div class="sh"><h2>skills-release</h2><span class="pill grey">.github/skills/skills-release/SKILL.md</span></div>
+  <p>Used by: <code>skills-release.yml</code>.</p>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Reads <code>skills.json</code> and lists <code>skills/prod/</code> to find skills missing from the manifest.</li>
+    <li>For each new skill, extrapolates a complete <code>skills.json</code> entry from the skill's <code>SKILL.md</code> frontmatter and content — display name, description, category, owner, tags, license, homepage, versions, and compatibility block — using only facts stated in SKILL.md, not invented capabilities.</li>
+    <li>Reviews existing entries for staleness: description, tags, or displayName that no longer reflect the current SKILL.md.</li>
+    <li>Bumps every <code>versions[].version</code> field across all entries (new and existing) to the caller-supplied target version.</li>
+    <li>Writes the updated <code>skills.json</code>, validates JSON syntax, and opens a PR.</li>
+  </ul>
+
+  <h4>Input</h4>
+  <ul>
+    <li>Target version string (passed via <code>TARGET_VERSION</code> env var by the workflow)</li>
+    <li>Current <code>skills.json</code> and all <code>skills/prod/*/SKILL.md</code> files</li>
+  </ul>
+
+  <h4>Output</h4>
+  <p>An updated <code>skills.json</code> on a new branch, with one open PR targeting <code>main</code>
+  and a description listing new skills, updated entries, and the version bump applied.</p>
+</section>
+
+<!-- qimsdk-upstream-sync skill -->
+<section id="sk-upstream-sync">
+  <div class="sh"><h2>qimsdk-upstream-sync</h2><span class="pill grey">.claude/skills/qimsdk-upstream-sync/SKILL.md</span></div>
+  <p>Used by: <code>upstream-sync.yml</code>.</p>
+
+  <h4>What it does</h4>
+  <p>An 11-step workflow that propagates changes from the QIM SDK upstream (the
+  <code>qimsdk.lnx.1.0</code> branch) into the three builder skills. The key design rule: all
+  applicability decisions are made in one pass across all three builders before any production
+  skill is edited, preventing inconsistent or forgotten updates.</p>
+  <ul>
+    <li>Asks for the target qimsdk commit SHA and initializes a temporary run directory.</li>
+    <li>Prepares the qimsdk submodule: records the baseline commit, fetches <code>origin/qimsdk.lnx.1.0</code>, verifies the target belongs to that branch, checks out the target detached.</li>
+    <li>Generates the complete diff and diff-stat (no sampling, no commit limit) to disk.</li>
+    <li>Reviews the current structure of all three builder skills before editing any of them.</li>
+    <li>Decides applicability once per meaningful change area: which builders must change, what common semantic rule they all must express, and how each builder expresses it in its own syntax/API form. Records decisions in <code>applicability.json</code>.</li>
+    <li>Synchronizes all selected builder skills in one coordinated pass, translating the same semantic rule into each builder's syntax (GStreamer plugin names and C APIs; C++ <code>qti::</code> wrappers; Python <code>qimsdk</code> APIs).</li>
+    <li>Onboards new and changed reference applications to the pipeline cache via the <code>onboard-pipeline-cache</code> skill.</li>
+    <li>Runs a final agent review comparing production edits against the upstream diff, the current-state reports, and <code>applicability.json</code>.</li>
+    <li>Runs mechanical validation checks (py_compile, bash -n, retrieval index) only for the files that changed.</li>
+    <li>Reports results, then asks before cleaning up the temporary run directory.</li>
+  </ul>
+
+  <h4>Input</h4>
+  <ul>
+    <li>Target commit SHA on <code>qimsdk.lnx.1.0</code> (provided interactively by the caller)</li>
+    <li>The qimsdk submodule and the three builder skills in <code>skills/prod/</code></li>
+  </ul>
+
+  <h4>Output</h4>
+  <p>One open PR with coordinated skill updates across all applicable builders, plus a report
+  of which change areas were integrated, intentionally excluded, or not applicable.</p>
+</section>
+
+<!-- doc-sync skill -->
+<section id="sk-doc-sync">
+  <div class="sh"><h2>doc-sync</h2><span class="pill grey">.claude/skills/doc-sync/SKILL.md</span></div>
+  <p>Used by: <code>doc-sync.yml</code>.</p>
+
+  <h4>What it does</h4>
+  <ul>
+    <li>Fetches <code>main</code> and identifies all commits on the current branch relative to the latest <code>main</code> (the complete branch scope, not just the latest commit).</li>
+    <li>Lists all tracked Markdown files and architecture docs; reads only those plausibly affected by the branch changes.</li>
+    <li>Updates stale sections in: <code>AGENTS.md</code>, root <code>README.md</code>, <code>docs/QUICKSTART.md</code>, <code>skills-metadata/</code> entries, relevant <code>docs/architecture/</code> files, <code>sample-prompts/README.md</code> files (when prompt files changed), and the <code>onboard-pipeline-cache</code> skill (when pipeline-cache onboarding structure changed).</li>
+    <li>Never updates documentation that is already correct. Never invents behavior. Never touches <code>docs/design/</code>, <code>docs/research/</code>, or non-Markdown files.</li>
+    <li>Opens a PR if any file was changed; exits cleanly if nothing needed updating.</li>
+  </ul>
+
+  <h4>Input</h4>
+  <ul>
+    <li>No explicit inputs — the skill reads the branch state from git</li>
+    <li>All tracked Markdown files in the repository (filtered by relevance)</li>
+  </ul>
+
+  <h4>Output</h4>
+  <p>Either a PR with the updated documentation files and a summary of what was changed and why,
+  or a clean exit report listing files checked and left unchanged. Conflicts and diagram files
+  that require manual action are reported without being automatically modified.</p>
+</section>
+
+</div><!-- content-wrap -->
+</main>
+
+</div><!-- app -->
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      background: '#161b22',
+      primaryColor: '#1f6feb',
+      primaryTextColor: '#e6edf3',
+      primaryBorderColor: '#30363d',
+      lineColor: '#8b949e',
+      secondaryColor: '#1c2128',
+      tertiaryColor: '#0d1117',
+      edgeLabelBackground: '#161b22',
+      actorBkg: '#1c2128',
+      actorBorder: '#30363d',
+      actorTextColor: '#e6edf3',
+      actorLineColor: '#8b949e',
+      signalColor: '#8b949e',
+      signalTextColor: '#e6edf3',
+      labelBoxBkgColor: '#1c2128',
+      labelBoxBorderColor: '#30363d',
+      labelTextColor: '#e6edf3',
+      loopTextColor: '#e6edf3',
+      noteBkgColor: '#0d1f38',
+      noteTextColor: '#cfe3ff',
+      noteBorderColor: '#1a3a63',
+      activationBorderColor: '#2f81f7',
+      activationBkgColor: '#0d1f38',
+    }
+  });
+
+  // Highlight active nav link on scroll
+  const sections = document.querySelectorAll('section[id]');
+  const navLinks = document.querySelectorAll('nav a');
+
+  function onScroll() {
+    let current = '';
+    sections.forEach(s => {
+      const top = s.getBoundingClientRect().top;
+      if (top <= 80) current = s.id;
+    });
+    navLinks.forEach(a => {
+      a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+    });
+  }
+  document.querySelector('main').addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
+</script>
+</body>
+</html>
