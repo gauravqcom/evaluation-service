@@ -106,7 +106,7 @@ Output ONLY the JSON object below. No text before `{`. No text after `}`. No cod
       "check_id": "cross-skill-reference | previous-iteration-language | personal-device-path | agents-md-structural",
       "file": "relative/path/to/file",
       "snippet": "the exact added text that is a violation",
-      "note": "one sentence: what the violation is and why it fails the rule"
+      "note": "one sentence for a developer: what specifically is wrong and what to do about it. Do NOT use internal labels like 'Category A' or 'Category B' — write in plain language a developer reading a PR check would understand."
     }
   ]
 }
