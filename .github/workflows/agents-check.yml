@@ -77,7 +77,10 @@ jobs:
           JOB_STATUS: ${{ job.status }}
         run: |
           test -z "$CHECK_RUN_ID" && exit 0
+          # Skip when Python already completed the check run. Only fire for
+          # cancellation or crashes before Python finished.
           [ "$JOB_STATUS" = "success" ] && exit 0
+          [ "$JOB_STATUS" = "failure" ] && exit 0
           if [ "$JOB_STATUS" = "cancelled" ]; then
             CONCLUSION="cancelled"; TITLE="Job was cancelled"
           else

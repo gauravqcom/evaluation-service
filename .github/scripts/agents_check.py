@@ -643,35 +643,95 @@ def apply_exceptions(blocking: list[Finding], fetch_labels, fetch_actor) -> tupl
 
 
 # ---------- rendering ----------
+
+_BOT_CHECK_IDS: list[tuple[str, str]] = [
+    ("file-placement", "File placement"),
+    ("no-test-files",  "No test files"),
+    ("no-pyc",         "No .pyc / __pycache__"),
+]
+_AI_CHECK_IDS = frozenset({
+    "cross-skill-reference", "previous-iteration-language",
+    "personal-device-path",  "agents-md-structural",
+})
+
+
+def _check_cell(check_id: str, result: CheckRunResult) -> str:
+    blocked  = [f for f in result.blocking if f.check_id == check_id]
+    advisory = [f for f in result.advisory if f.check_id == check_id]
+    skipped  = [w for c, w in result.skipped if c == check_id]
+    if skipped:
+        return f"🚫 exception by @{skipped[0]}"
+    if blocked:
+        n = len(blocked)
+        return f"❌ {n} violation{'s' if n != 1 else ''}"
+    if advisory:
+        n = len(advisory)
+        return f"⚠️ {n} advisory"
+    return "✅ pass"
+
+
+def _ai_cell(result: CheckRunResult) -> str:
+    ai_errors   = [e for e in result.errors if "AI" in e or "judgment" in e.lower()]
+    ai_advisory = [f for f in result.advisory if f.check_id in _AI_CHECK_IDS]
+    if ai_errors:
+        return "⚠️ step failed — see errors below"
+    if ai_advisory:
+        n = len(ai_advisory)
+        return f"⚠️ {n} advisory finding{'s' if n != 1 else ''} (not blocking)"
+    return "✅ pass"
+
+
 def render_check_comment(result: CheckRunResult, skipped_content_files: list[str] | None = None) -> str:
-    lines = ["## Skill structure checks"]
-    if not result.blocking and not result.advisory and not result.skipped and not result.errors:
-        if not skipped_content_files:
-            lines.append("All clear -- no structural issues found.")
-            return "\n".join(lines)
+    """Generate the check run summary with a per-check status table."""
+    lines = ["## Skill structure checks\n"]
+
+    lines.append("| Check | Status |")
+    lines.append("|---|---|")
+    for check_id, label in _BOT_CHECK_IDS:
+        lines.append(f"| `{check_id}` | {_check_cell(check_id, result)} |")
+    lines.append(f"| AI governance | {_ai_cell(result)} |")
+    if skipped_content_files:
+        n = len(skipped_content_files)
+        lines.append(f"| Content coverage | ⚠️ {n} file{'s' if n != 1 else ''} not content-checked |")
+    lines.append("")
+
+    if (not result.blocking and not result.advisory and not result.skipped
+            and not result.errors and not skipped_content_files):
+        lines.append("All clear -- no structural issues found.")
+        return "\n".join(lines)
+
     if result.blocking:
-        lines.append("\n### Blocking")
+        lines.append("### Blocking — merge is blocked until resolved\n")
         for f in result.blocking:
-            lines.append(f"- ❌ **{f.check_id}** `{f.file}` -- {f.message}")
+            lines.append(f"- ❌ **{f.check_id}** `{f.file}`")
+            lines.append(f"  {f.message}")
+        lines.append("")
+
     if result.skipped:
-        lines.append("\n### Skipped (exception applied)")
+        lines.append("### Exceptions applied\n")
         for check_id, who in result.skipped:
             lines.append(f"- \U0001f6ab➡✅ **{check_id}** -- exception applied by @{who}")
+        lines.append("")
+
     if result.advisory:
-        lines.append("\n### Advisory (AI-confirmed, not blocking)")
+        lines.append("### Advisory — AI-confirmed, not blocking\n")
         for f in result.advisory:
             lines.append(f"- ⚠️ **{f.check_id}** `{f.file}` -- {f.message}")
+        lines.append("")
+
     if result.errors:
-        lines.append("\n### Errors")
+        lines.append("### Errors\n")
         for e in result.errors:
             lines.append(f"- {e}")
+        lines.append("")
+
     if skipped_content_files:
-        lines.append("\n### Content unavailable (not checked)")
-        lines.append("The following files were inaccessible -- content-based checks did not run:")
+        lines.append("### Content unavailable (not checked)\n")
+        lines.append("The following files were inaccessible — content-based checks did not run:")
         for path in sorted(skipped_content_files):
             lines.append(f"- `{path}`")
-    if not result.blocking and not result.advisory and not result.skipped and not result.errors:
-        lines.append("\nAll clear -- no structural issues found.")
+        lines.append("")
+
     return "\n".join(lines)
 
 
