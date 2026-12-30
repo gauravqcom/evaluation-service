@@ -1,0 +1,87 @@
+# Type 3 — skill structure/governance checks. Separate from eval-pr.yml on purpose: this checks
+# what a skill *looks like* (file placement, no cross-skill references, no self-referential
+# version language, no stray/test files), not whether its generated code works. Diff-scoped only.
+#
+# Runs on a GitHub-hosted runner, not the self-hosted qim-device runner — these checks need no
+# device/backend access, so they aren't coupled to hu-gaurmeht-lv's uptime, and this workflow can
+# ship to the real qualcomm/imsdk-skills with zero self-hosted-runner provisioning there. See
+# .github/AGENTS.md for the full design, the bot-vs-AI split, and how to add a new check.
+name: agents-check
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - "skills/prod/**"
+
+concurrency:
+  group: agents-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read        # Contents API: changed-file text, sibling-skill listing, AGENTS.md
+  pull-requests: read   # PR file list + labels
+  issues: read          # PR timeline, for exception-label attribution
+  checks: write         # GitHub Check Runs API
+
+jobs:
+  check:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ANTHROPIC_BASE_URL: ${{ secrets.AGENTS_CHECK_ANTHROPIC_BASE_URL }}
+      ANTHROPIC_AUTH_TOKEN: ${{ secrets.AGENTS_CHECK_ANTHROPIC_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            .github/skills/pr-governance-review
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create check run (in_progress)
+        id: check_run
+        run: |
+          id=$(gh api "repos/$REPO/check-runs" \
+            -X POST \
+            -f name="Skill structure checks" \
+            -f head_sha="$SHA" \
+            -f status="in_progress" \
+            -f "details_url=https://github.com/$REPO/actions/runs/$GITHUB_RUN_ID" \
+            --jq '.id' 2>/dev/null || true)
+          echo "id=${id:-}" >> "$GITHUB_OUTPUT"
+
+      - name: Install the one real dependency (stdlib otherwise)
+        run: |
+          python -c "import claude_agent_sdk" 2>/dev/null || pip install claude-agent-sdk==0.2.180
+
+      - name: Run skill structure checks
+        id: run_checks
+        env:
+          CHECK_RUN_ID: ${{ steps.check_run.outputs.id }}
+        run: python3 .github/scripts/agents_check.py
+
+      - name: Mark check run cancelled on job abort
+        if: always()
+        env:
+          CHECK_RUN_ID: ${{ steps.check_run.outputs.id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          test -z "$CHECK_RUN_ID" && exit 0
+          [ "$JOB_STATUS" = "success" ] && exit 0
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            CONCLUSION="cancelled"; TITLE="Job was cancelled"
+          else
+            CONCLUSION="failure"; TITLE="Job failed during setup"
+          fi
+          echo "{\"status\":\"completed\",\"conclusion\":\"$CONCLUSION\",\"output\":{\"title\":\"$TITLE\",\"summary\":\"$TITLE\"}}" \
+            | gh api "repos/$REPO/check-runs/$CHECK_RUN_ID" -X PATCH --input - 2>/dev/null || true

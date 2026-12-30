@@ -19,9 +19,12 @@ on:
         required: false
         default: "default"
 
+permissions: {}   # no GitHub API access needed; communicates only with local backend
+
 jobs:
   eval:
     runs-on: [self-hosted, qim-device]
+    timeout-minutes: 5
     steps:
       - name: Trigger comprehensive eval on the local backend
         shell: bash
@@ -31,11 +34,15 @@ jobs:
           REF: ${{ github.event.inputs.ref }}
           SUITE: ${{ github.event.inputs.suite }}
         run: |
+          # Build JSON safely via jq so user-supplied inputs cannot break the structure.
+          PAYLOAD=$(jq -n \
+            --arg skill "$SKILL" --arg ref "$REF" --arg suite "$SUITE" \
+            '{source:{kind:"portal"},
+              skill:{name:$skill,source:{kind:"git",ref:$ref}},
+              suite:{id:$suite},
+              generation:{model:"claude-sonnet-5",effort:"low"},
+              device:{required:true}}')
           curl -fsS -X POST "$BACKEND/api/runs" \
             -H 'Content-Type: application/json' \
-            -d "{\"source\":{\"kind\":\"portal\"},
-                 \"skill\":{\"name\":\"$SKILL\",\"source\":{\"kind\":\"git\",\"ref\":\"$REF\"}},
-                 \"suite\":{\"id\":\"$SUITE\"},
-                 \"generation\":{\"model\":\"claude-sonnet-5\",\"effort\":\"low\"},
-                 \"device\":{\"required\":true}}"
+            -d "$PAYLOAD"
           echo "Release eval triggered for $SKILL @ $REF (suite: $SUITE)."

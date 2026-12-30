@@ -18,9 +18,18 @@ def run_rollup(run: models.Run) -> dict:
     failed = sum(1 for c in cases if c.status == "fail")
     cancelled = sum(1 for c in cases if c.status == "cancelled")
     pending = sum(1 for c in cases if c.status in ("pending", "running"))
-    # overall mirrors repository._run_status so the dashboard and PR comment never disagree:
-    # running if any unfinished; else fail if any failed; else cancelled if every case was
-    # cancelled; else pass. A no-pass run is never reported as "pass".
+    # The single source of truth for "did this run succeed" — repository._run_status (the
+    # dashboard's status label) calls this same function rather than keeping its own copy, so
+    # the dashboard and PR comment structurally cannot disagree (they did until this fix: a run
+    # with some passes, some cancels, and zero fails rolled up to "fail" on the dashboard's old
+    # separate logic but "pass" here).
+    #   running    - any case still pending/running
+    #   incomplete - no cases at all, OR some cases were cancelled (but not all) and none
+    #                failed — a partially-cancelled run was never fully evaluated, so it can't
+    #                honestly be reported as a full pass
+    #   fail       - any case failed
+    #   cancelled  - every case was cancelled (nothing was evaluated at all)
+    #   pass       - every case that ran passed; nothing cancelled, nothing failed
     if pending:
         overall = "running"
     elif total == 0:
@@ -29,8 +38,8 @@ def run_rollup(run: models.Run) -> dict:
         overall = "fail"
     elif cancelled == total:
         overall = "cancelled"
-    elif passed == 0:
-        overall = "cancelled" if cancelled else "incomplete"
+    elif cancelled:
+        overall = "incomplete"
     else:
         overall = "pass"
     return {"total": total, "passed": passed, "failed": failed, "cancelled": cancelled,

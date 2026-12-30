@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from . import config, models, skills
+from . import config, models, reports, skills
 
 REPO = config.REPO
 
@@ -19,22 +19,22 @@ def _rate(case_list: list[models.Case]) -> str:
     return f"{ok}/{len(case_list)}"
 
 
-def _run_status(case_list: list[models.Case]) -> str:
-    if not case_list:
-        return "incomplete"
-    if any(c.status in ("pending", "running") for c in case_list):
-        return "running"
-    if all(c.status == "cancelled" for c in case_list):
-        return "cancelled"
-    return "ok" if all(c.status == "ok" for c in case_list) else "fail"
+def _run_status(run: models.Run) -> str:
+    """The dashboard's status label for a run. Delegates to reports.run_rollup — the one place
+    that decides whether a run counts as a success — so the dashboard and the PR comment
+    structurally cannot disagree. Only the success word differs ('ok' here, to match the
+    existing dashboard vocabulary in ui/index.html; 'pass' there, for the PR comment)."""
+    overall = reports.run_rollup(run)["overall"]
+    return "ok" if overall == "pass" else overall
 
 
 def _ref_label(r: models.Run) -> str:
     """Display-ready source label: a short sha for a pinned commit, or the uploaded
     filename for an upload — callers never need to branch on source_kind themselves."""
+    sha = (r.resolved_sha or "")
     if r.source_kind == "upload":
-        return r.version or f"upload:{r.resolved_sha[:8]}"
-    return r.resolved_sha[:7]
+        return r.version or (f"upload:{sha[:8]}" if sha else "upload")
+    return sha[:12] or "(pending)"
 
 
 class Repository:
@@ -110,7 +110,7 @@ class Repository:
             "id": r.id, "n": i_n, "commit": _ref_label(r), "source_kind": r.source_kind,
             "suite": r.suite_label,
             "started": r.started_at.strftime("%b %d, %Y %H:%M UTC"),
-            "status": _run_status(r.cases), "rate": _rate(r.cases),
+            "status": _run_status(r), "rate": _rate(r.cases),
         } for i_n, r in self._numbered(rows)]
 
     @staticmethod
@@ -137,15 +137,19 @@ class Repository:
                        f"{(r.tokens_cache or 0)/1000:.1f}k cache"
                        if r.tokens_in is not None else "—"),
             "started": r.started_at.strftime("%b %d, %Y %H:%M UTC"),
-            "dur": self._dur(r), "status": _run_status(r.cases), "rate": _rate(r.cases),
+            "dur": self._dur(r), "status": _run_status(r), "rate": _rate(r.cases),
             "cases": [{"id": c.id, "test": c.test.title, "status": c.status} for c in r.cases],
         }
 
     def _run_number(self, r: models.Run) -> int:
-        siblings = self.s.scalars(
-            select(models.Run).where(models.Run.skill_id == r.skill_id).order_by(models.Run.started_at)
-        ).all()
-        return siblings.index(r) + 1
+        # COUNT runs with started_at <= this run's started_at — O(log N) with an index,
+        # vs the previous O(N) full-table scan + list.index().
+        return self.s.scalar(
+            select(func.count()).select_from(models.Run).where(
+                models.Run.skill_id == r.skill_id,
+                models.Run.started_at <= r.started_at,
+            )
+        )
 
     @staticmethod
     def _dur(r: models.Run) -> str:
